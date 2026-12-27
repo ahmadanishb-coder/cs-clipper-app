@@ -1,10 +1,8 @@
-import asyncio
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import pandas as pd
 import streamlit as st
-import websockets
 from geo import calculate_wgs84_km, classify_maritime_zone
 from globe import render_cesium_globe
 
@@ -14,28 +12,6 @@ VESSEL_MMSI = "236765000"
 LOG_FILE = "cs_clipper_ais_log.csv"
 
 st.set_page_config(page_title="CS Clipper (IMO 9236200) | AIS & DPR Tracker", page_icon="🚢", layout="wide", initial_sidebar_state="collapsed")
-
-async def poll_aisstream(api_key, timeout_sec=12):
-    uri = "wss://stream.aisstream.io/v0/stream"
-    subscribe_msg = {
-        "APIKey": api_key,
-        "BoundingBoxes": [[[-90, -180], [90, 180]]],
-        "FiltersShipMMSI": [VESSEL_MMSI],
-        "FilterMessageTypes": ["PositionReport"]
-    }
-    async with websockets.connect(uri) as ws:
-        await ws.send(json.dumps(subscribe_msg))
-        raw = await asyncio.wait_for(ws.recv(), timeout=timeout_sec)
-        data = json.loads(raw)
-        pos = data["Message"]["PositionReport"]
-        return {
-            "timestamp": datetime.now(timezone.utc).replace(tzinfo=None),
-            "latitude": float(pos["Latitude"]),
-            "longitude": float(pos["Longitude"]),
-            "sog_knots": float(pos.get("Sog", 0.0)),
-            "nav_status": f"AIS NavStatus {pos.get('NavigationalStatus', 0)}",
-            "source": "Live AIS (On-Demand)"
-        }
 
 def load_telemetry_log():
     if os.path.exists(LOG_FILE):
@@ -60,32 +36,18 @@ st.title(f"🚢 {VESSEL_NAME} (IMO: {VESSEL_IMO} | MMSI: {VESSEL_MMSI})")
 st.caption("Unified Historical DPR + Automated 6-Hour Live AIS Dashboard | WGS84 Distance (km)")
 
 with st.sidebar:
-    st.header("1. Live AIS & Data Overlays")
+    st.header("1. Data & Overlays")
     if st.button("🔄 Refresh Latest AIS Log"):
         st.rerun()
-    ais_key = st.text_input("AISStream.io API Key (Optional On-Demand)", type="password")
-    if st.button("📡 Fetch Live Position Now"):
-        if not ais_key:
-            st.error("Paste your free AISStream.io API key above first.")
-        else:
-            try:
-                live_ping = asyncio.run(poll_aisstream(ais_key))
-                st.session_state["live_ping"] = live_ping
-                st.success(f"Live Fix: {live_ping['latitude']:.4f}°, {live_ping['longitude']:.4f}°")
-            except Exception:
-                st.warning("No coastal AIS ping received in 12s (vessel offshore or AIS standby).")
-
     uploaded_ais = st.file_uploader("Append Historical DPR CSV", type=["csv"])
     uploaded_cable = st.file_uploader("Upload Cable Route (GeoJSON)", type=["geojson", "json"])
 
     st.header("2. Filters")
     macro_region = st.radio("Macro Region", ["All Regions", "Southeast Asia", "Pacific Ocean"], index=0)
-    date_range = st.date_input("Date Range", value=(datetime(2022, 1, 1), datetime(2026, 12, 31)), min_value=datetime(2022, 1, 1), max_value=datetime(2026, 12, 31))
+    date_range = st.date_input("Date Range", value=(datetime(2022, 9, 1), datetime(2026, 12, 31)), min_value=datetime(2022, 9, 1), max_value=datetime(2026, 12, 31))
     op_filter = st.multiselect("Operational Status", ["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"], default=["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"])
 
 raw_df = load_telemetry_log()
-if "live_ping" in st.session_state:
-    raw_df = pd.concat([raw_df, pd.DataFrame([st.session_state["live_ping"]])], ignore_index=True)
 if uploaded_ais is not None:
     extra_df = pd.read_csv(uploaded_ais)
     extra_df["timestamp"] = pd.to_datetime(extra_df["timestamp"])
