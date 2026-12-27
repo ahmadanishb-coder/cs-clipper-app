@@ -33,7 +33,7 @@ async def fetch_and_append():
     try:
         async with websockets.connect(uri) as ws:
             await ws.send(json.dumps(subscribe_msg))
-            raw = await asyncio.wait_for(ws.recv(), timeout=45)
+            raw = await asyncio.wait_for(ws.recv(), timeout=210)
             data = json.loads(raw)
             pos = data["Message"]["PositionReport"]
 
@@ -52,7 +52,7 @@ async def fetch_and_append():
                 writer.writerow([ts, lat, lon, sog, nav_text, "Live AIS"])
             print(f"Logged: {ts} | {lat}, {lon} | {sog} kn | {nav_text}")
     except asyncio.TimeoutError:
-        print("No coastal AIS ping received within 45s (vessel offshore or AIS standby).")
+        print("No coastal AIS ping received within 210s (vessel offshore or AIS standby).")
 
 if __name__ == "__main__":
     asyncio.run(fetch_and_append())
