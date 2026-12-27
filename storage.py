@@ -9,18 +9,19 @@ GITHUB_REPO = "ahmadanishb-coder/cs-clipper-app"
 LOG_FILE = "cs_clipper_ais_log.csv"
 CABLES_FILE = "saved_cable_routes.json"
 
-CABLE_COLORS = [,
- ,
- ,
- ,
- ,
+CABLE_COLORS = [
+    list((168, 85, 247, 240)),
+    list((236, 72, 153, 240)),
+    list((139, 92, 246, 240)),
+    list((244, 63, 94, 240)),
+    list((192, 132, 252, 240)),
 ]
 
 def github_api_call(path, payload_dict=None):
     token = st.secrets.get("GITHUB_TOKEN", os.environ.get("GITHUB_TOKEN", "")).strip()
     if not token:
         return None
-    url = f"https://github.com{GITHUB_REPO}/contents/{path}"
+    url = "https://github.com" + GITHUB_REPO + "/contents/" + path
     headers = {"Authorization": f"token {token}", "Accept": "application/vnd.github.v3+json"}
     if payload_dict is None:
         req = urllib.request.Request(url, headers=headers)
