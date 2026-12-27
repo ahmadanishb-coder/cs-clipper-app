@@ -7,6 +7,7 @@ import pandas as pd
 import streamlit as st
 from geo import calculate_wgs84_km, classify_maritime_zone
 from globe import render_cesium_globe
+from kml_parser import parse_cable_file
 
 VESSEL_NAME = "CS CLIPPER"
 VESSEL_IMO = "9236200"
@@ -88,7 +89,7 @@ with st.sidebar:
     if st.button("🔄 Refresh Latest AIS Log"):
         st.rerun()
     uploaded_ais = st.file_uploader("Append Historical DPR CSV", type=["csv"])
-    uploaded_cable = st.file_uploader("Upload Cable Route (GeoJSON)", type=["geojson", "json"])
+    uploaded_cable = st.file_uploader("Upload Cable Route (KML / KMZ / GeoJSON)", type=["kml", "kmz", "geojson", "json"])
 
     st.header("2. Filters")
     macro_region = st.radio("Macro Region", ["All Regions", "Southeast Asia", "Pacific Ocean"], index=0)
@@ -107,7 +108,7 @@ if uploaded_ais is not None:
         extra_df["source"] = "Uploaded DPR"
     raw_df = extra_df if raw_df.empty else pd.concat([raw_df, extra_df], ignore_index=True)
 
-cable_geojson = json.load(uploaded_cable) if uploaded_cable is not None else None
+cable_geojson = parse_cable_file(uploaded_cable)
 df = process_telemetry(raw_df) if not raw_df.empty else raw_df
 
 if not df.empty:
