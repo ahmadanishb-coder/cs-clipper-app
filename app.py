@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import pandas as pd
 import streamlit as st
-from geo import calculate_wgs84_km, classify_maritime_zone
+from geo import calculate_cable_length_km, calculate_wgs84_km, classify_maritime_zone
 from globe import render_cesium_globe
 from kml_parser import parse_cable_file
 from storage import CABLE_COLORS, load_saved_cables, load_telemetry_log, push_row_to_github, sync_cables_to_github
@@ -43,6 +43,9 @@ with st.expander("➕ Log Manual Position / Port Call (Mobile Entry)", expanded=
                 st.warning(f"Added to session view (GitHub sync skipped: {e})")
 
 cables_lib = load_saved_cables()
+for item in cables_lib:
+    if "length_km" not in item:
+        item["length_km"] = calculate_cable_length_km(item.get("geojson"))
 
 with st.sidebar:
     st.header("1. Submarine Cable Routes")
@@ -53,7 +56,8 @@ with st.sidebar:
         if st.button("➕ Save Route to Library"):
             parsed = parse_cable_file(uploaded_cable)
             if parsed:
-                cables_lib.append({"name": custom_name.strip() or default_label, "visible": True, "color": CABLE_COLORS[len(cables_lib) % len(CABLE_COLORS)], "geojson": parsed})
+                length_km = calculate_cable_length_km(parsed)
+                cables_lib.append({"name": custom_name.strip() or default_label, "visible": True, "color": CABLE_COLORS[len(cables_lib) % len(CABLE_COLORS)], "length_km": length_km, "geojson": parsed})
                 sync_cables_to_github(cables_lib)
                 st.rerun()
             else:
@@ -66,6 +70,7 @@ with st.sidebar:
             c_tog, c_txt, c_del = st.columns([0.2, 0.65, 0.15])
             new_vis = c_tog.checkbox("", value=item.get("visible", True), key=f"vis_{idx}")
             new_name = c_txt.text_input("", value=item["name"], key=f"rename_{idx}", label_visibility="collapsed")
+            c_txt.caption(f"📏 Length: **{item.get('length_km', 0):,.2f} km** (WGS84)")
             if c_del.button("🗑️", key=f"del_{idx}"):
                 to_delete = idx
             if new_vis != item.get("visible", True) or new_name != item["name"]:
@@ -113,6 +118,13 @@ if not df.empty:
 
 if not df.empty or active_cables:
     render_cesium_globe(df, active_cables=active_cables)
+
+if active_cables:
+    st.subheader("🔌 Active Submarine Cable Routes (WGS84 Length)")
+    cable_rows = [{"Route Name": c["name"], "Segments": len(c.get("geojson", {}).get("features", [])), "Total Length (km)": round(c.get("length_km", 0), 2)} for c in active_cables]
+    cable_df = pd.DataFrame(cable_rows)
+    st.dataframe(cable_df, use_container_width=True, hide_index=True)
+    st.caption(f"**Combined Active Cable Length:** {cable_df['Total Length (km)'].sum():,.2f} km")
 
 if not df.empty:
     st.subheader("📊 Maritime Legal Zone Breakdown")
