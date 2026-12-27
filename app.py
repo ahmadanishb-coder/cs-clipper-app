@@ -1,49 +1,60 @@
+import asyncio
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import pandas as pd
 import streamlit as st
+import websockets
 from geo import calculate_wgs84_km, classify_maritime_zone
 from globe import render_cesium_globe
 
-st.set_page_config(page_title="CS Clipper | 3D WGS84 Tracker", page_icon="🚢", layout="wide", initial_sidebar_state="collapsed")
+VESSEL_NAME = "CS CLIPPER"
+VESSEL_IMO = "9236200"
+VESSEL_MMSI = 236765000
+
+st.set_page_config(page_title="CS Clipper (IMO 9236200) | AIS Tracker", page_icon="🚢", layout="wide", initial_sidebar_state="collapsed")
+
+async def poll_aisstream(api_key, timeout_sec=12):
+    uri = "wss://stream.aisstream.io/v0/stream"
+    subscribe_msg = {
+        "APIKey": api_key,
+        "BoundingBoxes": [[[-90, -180], [90, 180]]],
+        "FiltersShipMMSI": [str(VESSEL_MMSI)],
+        "FilterMessageTypes": ["PositionReport"]
+    }
+    async with websockets.connect(uri) as ws:
+        await ws.send(json.dumps(subscribe_msg))
+        raw = await asyncio.wait_for(ws.recv(), timeout=timeout_sec)
+        data = json.loads(raw)
+        pos = data["Message"]["PositionReport"]
+        return {
+            "timestamp": datetime.now(timezone.utc).replace(tzinfo=None),
+            "latitude": float(pos["Latitude"]),
+            "longitude": float(pos["Longitude"]),
+            "sog_knots": float(pos.get("Sog", 0.0)),
+            "nav_status": f"AIS NavStatus {pos.get('NavigationalStatus', 0)}"
+        }
 
 @st.cache_data
 def generate_sample_ais_data():
     waypoints = [
         ("2022-09-10 08:00", 1.265, 103.820, 0.2, "Moored / Port Stay"),
-        ("2022-10-15 12:00", 1.120, 104.150, 11.5, "Underway using Engine"),
-        ("2022-11-20 06:00", 4.200, 108.500, 2.4, "Restricted Maneuverability"),
-        ("2023-02-14 14:00", 12.500, 114.200, 12.8, "Underway using Engine"),
         ("2023-05-03 09:00", 14.580, 120.950, 0.5, "Moored / Port Stay"),
         ("2023-08-19 16:00", 18.200, 124.500, 2.1, "Restricted Maneuverability"),
-        ("2023-11-28 11:00", 26.200, 127.650, 11.2, "Underway using Engine"),
         ("2024-03-12 07:00", 34.650, 135.180, 0.1, "Moored / Port Stay"),
         ("2024-06-25 15:00", 33.800, 139.500, 2.8, "Restricted Maneuverability"),
-        ("2024-09-30 10:00", 24.500, 144.800, 13.1, "Underway using Engine"),
         ("2025-01-18 13:00", 13.450, 144.650, 0.3, "Moored / Port Stay"),
-        ("2025-04-22 08:00", 15.100, 148.200, 2.2, "Restricted Maneuverability"),
-        ("2025-08-11 19:00", 21.300, 165.000, 12.4, "Underway using Engine"),
-        ("2025-11-05 09:00", 21.310, -157.860, 0.2, "Moored / Port Stay"),
-        ("2026-02-19 14:00", 14.000, 172.000, 12.9, "Underway using Engine"),
-        ("2026-06-07 10:00", 6.500, 126.800, 2.5, "Restricted Maneuverability"),
-        ("2026-09-14 12:00", 1.350, 104.300, 10.5, "Underway using Engine"),
-        ("2026-12-27 18:00", 1.260, 103.840, 0.0, "Moored / Port Stay"),
+        ("2026-06-07 10:00", 18.600, 121.080, 2.5, "Restricted Maneuverability"),
+        ("2026-09-15 21:00", 35.443, 139.638, 10.5, "Underway using Engine"),
+        ("2026-12-05 05:37", 35.053, 129.000, 0.0, "Moored / Port Stay"),
+        ("2026-12-22 18:51", 33.920, 130.820, 0.0, "Moored / Port Stay"),
     ]
     rows = []
     for i in range(len(waypoints) - 1):
         t1, t2 = datetime.strptime(waypoints[i][0], "%Y-%m-%d %H:%M"), datetime.strptime(waypoints[i+1][0], "%Y-%m-%d %H:%M")
-        for s in range(12):
-            frac = s / 12
+        for s in range(10):
+            frac = s / 10
             lat = waypoints[i][1] + (waypoints[i+1][1] - waypoints[i][1]) * frac
-            lon1, lon2 = waypoints[i][2], waypoints[i+1][2]
-            if abs(lon2 - lon1) > 180:
-                lon1_adj = lon1 if lon1 >= 0 else lon1 + 360
-                lon2_adj = lon2 if lon2 >= 0 else lon2 + 360
-                lon = lon1_adj + (lon2_adj - lon1_adj) * frac
-                if lon > 180:
-                    lon -= 360
-            else:
-                lon = lon1 + (lon2 - lon1) * frac
+            lon = waypoints[i][2] + (waypoints[i+1][2] - waypoints[i][2]) * frac
             rows.append({"timestamp": t1 + (t2 - t1) * frac, "latitude": round(lat, 5), "longitude": round(lon, 5), "sog_knots": waypoints[i][3], "nav_status": waypoints[i][4]})
     last = waypoints[-1]
     rows.append({"timestamp": datetime.strptime(last[0], "%Y-%m-%d %H:%M"), "latitude": last[1], "longitude": last[2], "sog_knots": last[3], "nav_status": last[4]})
@@ -58,20 +69,35 @@ def process_telemetry(df):
     df["macro_region"], df["country_area"], df["legal_zone"] = [z[0] for z in zones], [z[1] for z in zones], [z[2] for z in zones]
     return df
 
-st.title("🚢 CS Clipper — 3D WGS84 Cable Operations Tracker")
-st.caption("True WGS84 Ellipsoid | Distances in Kilometers (km) | Maritime Legal Zone Analytics")
+st.title(f"🚢 {VESSEL_NAME} (IMO: {VESSEL_IMO} | MMSI: {VESSEL_MMSI})")
+st.caption("Call Sign: ZDSZ6 | Flag: Gibraltar | WGS84 Ellipsoid Distance (km) & Maritime Zones")
 
 with st.sidebar:
-    st.header("1. Data & Imagery")
-    ion_token = st.text_input("Cesium Ion Token (Optional)", type="password")
-    uploaded_ais = st.file_uploader("Upload AIS CSV", type=["csv"])
+    st.header("1. Live AIS & Data Upload")
+    ais_key = st.text_input("AISStream.io API Key", type="password")
+    if st.button("📡 Fetch Live Position (MMSI 236765000)"):
+        if not ais_key:
+            st.error("Paste your free AISStream.io API key above first.")
+        else:
+            try:
+                live_ping = asyncio.run(poll_aisstream(ais_key))
+                st.session_state["live_ping"] = live_ping
+                st.success(f"Live Fix: {live_ping['latitude']:.4f}°, {live_ping['longitude']:.4f}°")
+            except Exception:
+                st.warning("No coastal AIS ping received in 12s (vessel may be in deep ocean or moored with AIS off).")
+
+    uploaded_ais = st.file_uploader("Upload Historical AIS CSV", type=["csv"])
     uploaded_cable = st.file_uploader("Upload Cable Route (GeoJSON)", type=["geojson", "json"])
+
     st.header("2. Filters")
     macro_region = st.radio("Macro Region", ["All Regions", "Southeast Asia", "Pacific Ocean"], index=0)
     date_range = st.date_input("Date Range", value=(datetime(2022, 9, 1), datetime(2026, 12, 31)), min_value=datetime(2022, 9, 1), max_value=datetime(2026, 12, 31))
     op_filter = st.multiselect("Operational Status", ["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"], default=["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"])
 
 raw_df = pd.read_csv(uploaded_ais).assign(timestamp=lambda d: pd.to_datetime(d["timestamp"])) if uploaded_ais else generate_sample_ais_data()
+if "live_ping" in st.session_state:
+    raw_df = pd.concat([raw_df, pd.DataFrame([st.session_state["live_ping"]])], ignore_index=True)
+
 cable_geojson = json.load(uploaded_cable) if uploaded_cable else None
 df = process_telemetry(raw_df)
 
@@ -88,7 +114,7 @@ c3.metric("Cable Ops Hours", f"{df[df['op_mode'] == 'Cable Laying / Repair']['se
 c4.metric("Transit Distance", f"{df[df['op_mode'] == 'Transit']['segment_km'].sum():,.1f} km")
 
 if not df.empty:
-    render_cesium_globe(df, cable_geojson=cable_geojson, cesium_ion_token=ion_token)
+    render_cesium_globe(df, cable_geojson=cable_geojson)
     st.subheader("📊 Maritime Legal Zone Breakdown")
     col_left, col_right = st.columns(2)
     with col_left:
