@@ -4,9 +4,10 @@ import streamlit as st
 from geo import calculate_cable_length_km, calculate_wgs84_km, classify_maritime_zone
 from globe import render_cesium_globe
 from kml_parser import parse_cable_file
-from storage import CABLE_COLORS, load_saved_cables, load_telemetry_log, push_row_to_github, sync_cables_to_github
+from storage import CABLE_COLORS, load_saved_cables, load_telemetry_log, sync_cables_to_github
+from ui_inputs import render_input_forms
 
-st.set_page_config(page_title="CS Clipper (IMO 9236200) | AIS & DPR Tracker", page_icon="🚢", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="CS Clipper (IMO 9236200) | Project & AIS Tracker", page_icon="🚢", layout="wide", initial_sidebar_state="collapsed")
 
 def process_telemetry(df):
     df = df.copy()
@@ -20,27 +21,9 @@ def process_telemetry(df):
     return df
 
 st.title("🚢 CS CLIPPER (IMO: 9236200 | MMSI: 236765000)")
-st.caption("Unified Historical DPR + Automated 6-Hour Live AIS Dashboard | WGS84 Distance (km)")
+st.caption("Executive Project Tracker | DPR PDF Auto-Extractor + 6-Hour Live AIS | WGS84 (km)")
 
-with st.expander("➕ Log Manual Position / Port Call (Mobile Entry)", expanded=False):
-    with st.form("manual_entry_form", clear_on_submit=True):
-        col_a, col_b = st.columns(2)
-        entry_date = col_a.date_input("Date (UTC)", value=datetime.now(timezone.utc).date())
-        entry_time = col_b.time_input("Time (UTC)", value=datetime.now(timezone.utc).time().replace(second=0, microsecond=0))
-        col_c, col_d = st.columns(2)
-        lat_in = col_c.number_input("Latitude (Decimal °)", min_value=-90.0, max_value=90.0, value=1.2650, format="%.5f")
-        lon_in = col_d.number_input("Longitude (Decimal °)", min_value=-180.0, max_value=180.0, value=103.8200, format="%.5f")
-        col_e, col_f = st.columns(2)
-        sog_in = col_e.number_input("Speed (Knots)", min_value=0.0, max_value=25.0, value=2.5, step=0.1)
-        status_in = col_f.selectbox("Activity / Nav Status", ["Restricted Maneuverability", "Underway using Engine", "Moored / Port Stay"])
-        if st.form_submit_button("💾 Save Waypoint to Log"):
-            ts_str = f"{entry_date} {entry_time.strftime('%H:%M:%S')}"
-            st.session_state.setdefault("manual_rows", []).append({"timestamp": pd.to_datetime(ts_str), "latitude": lat_in, "longitude": lon_in, "sog_knots": sog_in, "nav_status": status_in, "source": "Manual Entry"})
-            try:
-                ok, msg = push_row_to_github(f"{ts_str},{lat_in:.5f},{lon_in:.5f},{sog_in:.1f},{status_in},Manual Entry")
-                st.success(msg) if ok else st.info(msg)
-            except Exception as e:
-                st.warning(f"Added to session view (GitHub sync skipped: {e})")
+render_input_forms()
 
 cables_lib = load_saved_cables()
 for item in cables_lib:
@@ -56,21 +39,17 @@ with st.sidebar:
         if st.button("➕ Save Route to Library"):
             parsed = parse_cable_file(uploaded_cable)
             if parsed:
-                length_km = calculate_cable_length_km(parsed)
-                cables_lib.append({"name": custom_name.strip() or default_label, "visible": True, "color": CABLE_COLORS[len(cables_lib) % len(CABLE_COLORS)], "length_km": length_km, "geojson": parsed})
+                cables_lib.append({"name": custom_name.strip() or default_label, "visible": True, "color": CABLE_COLORS[len(cables_lib) % len(CABLE_COLORS)], "length_km": calculate_cable_length_km(parsed), "geojson": parsed})
                 sync_cables_to_github(cables_lib)
                 st.rerun()
-            else:
-                st.error("No LineString coordinates found in that file.")
-
     if cables_lib:
-        st.markdown("**Saved Cable Layers (Toggle & Rename):**")
+        st.markdown("**Saved Cable Layers:**")
         changed, to_delete = False, None
         for idx, item in enumerate(cables_lib):
             c_tog, c_txt, c_del = st.columns([0.2, 0.65, 0.15])
             new_vis = c_tog.checkbox("", value=item.get("visible", True), key=f"vis_{idx}")
             new_name = c_txt.text_input("", value=item["name"], key=f"rename_{idx}", label_visibility="collapsed")
-            c_txt.caption(f"📏 Length: **{item.get('length_km', 0):,.2f} km** (WGS84)")
+            c_txt.caption(f"📏 **{item.get('length_km', 0):,.2f} km**")
             if c_del.button("🗑️", key=f"del_{idx}"):
                 to_delete = idx
             if new_vis != item.get("visible", True) or new_name != item["name"]:
@@ -82,10 +61,9 @@ with st.sidebar:
         elif changed:
             sync_cables_to_github(cables_lib)
 
-    st.header("2. Vessel Data & Filters")
-    if st.button("🔄 Refresh Latest AIS Log"):
+    st.header("2. Filters")
+    if st.button("🔄 Refresh AIS Log"):
         st.rerun()
-    uploaded_ais = st.file_uploader("Append Historical DPR CSV", type=["csv"])
     macro_region = st.radio("Macro Region", ["All Regions", "Southeast Asia", "Pacific Ocean"], index=0)
     date_range = st.date_input("Date Range", value=(datetime(2022, 1, 1), datetime(2026, 12, 31)), min_value=datetime(2022, 1, 1), max_value=datetime(2026, 12, 31))
     op_filter = st.multiselect("Operational Status", ["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"], default=["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"])
@@ -94,9 +72,6 @@ raw_df = load_telemetry_log()
 if st.session_state.get("manual_rows"):
     m_df = pd.DataFrame(st.session_state["manual_rows"])
     raw_df = m_df if raw_df.empty else pd.concat([raw_df, m_df], ignore_index=True)
-if uploaded_ais is not None:
-    e_df = pd.read_csv(uploaded_ais).assign(timestamp=lambda d: pd.to_datetime(d["timestamp"]), source=lambda d: d["source"] if "source" in d.columns else "Uploaded DPR")
-    raw_df = e_df if raw_df.empty else pd.concat([raw_df, e_df], ignore_index=True)
 
 df = process_telemetry(raw_df) if not raw_df.empty else raw_df
 if not df.empty:
@@ -106,14 +81,23 @@ if not df.empty:
         df = df[df["macro_region"] == macro_region]
     df = df[df["op_mode"].isin(op_filter)]
 
+if "latest_dpr_kpis" in st.session_state:
+    dk = st.session_state["latest_dpr_kpis"]
+    st.subheader(f"📑 Latest DPR Summary: {dk['operation_detail']}")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Total Scope to Lay", f"{dk['cable_total_km']:.3f} km")
+    k2.metric("Laid Last 24h / To Date", f"{dk['cable_laid_24h_km']:.3f} / {dk['cable_laid_todate_km']:.3f} km")
+    k3.metric("Remaining Cable to Lay", f"{dk['cable_remaining_km']:.3f} km")
+    k4.metric("Fuel Remaining (ROB)", f"{dk['fuel_remaining_m3']:,.1f} m³")
+
 active_cables = [c for c in cables_lib if c.get("visible", True)]
 if not df.empty:
     latest = df.iloc[-1]
     st.info(f"**Latest Position ({latest['source']}):** {latest['timestamp'].strftime('%Y-%m-%d %H:%M UTC')} | **{latest['latitude']:.4f}°, {latest['longitude']:.4f}°** | {latest['country_area']} ({latest['legal_zone']}) | Mode: **{latest['op_mode']}**")
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Total Distance (WGS84)", f"{df['segment_km'].sum():,.1f} km")
-    c2.metric("Cable Ops Distance", f"{df[df['op_mode'] == 'Cable Laying / Repair']['segment_km'].sum():,.1f} km")
-    c3.metric("Cable Ops Hours", f"{df[df['op_mode'] == 'Cable Laying / Repair']['segment_hours'].sum():,.0f} hrs")
+    c1.metric("Total Track Distance", f"{df['segment_km'].sum():,.1f} km")
+    c2.metric("Cable Ops Track", f"{df[df['op_mode'] == 'Cable Laying / Repair']['segment_km'].sum():,.1f} km")
+    c3.metric("Cable Ops Duration", f"{df[df['op_mode'] == 'Cable Laying / Repair']['segment_hours'].sum():,.0f} hrs")
     c4.metric("Transit Distance", f"{df[df['op_mode'] == 'Transit']['segment_km'].sum():,.1f} km")
 
 if not df.empty or active_cables:
@@ -121,10 +105,8 @@ if not df.empty or active_cables:
 
 if active_cables:
     st.subheader("🔌 Active Submarine Cable Routes (WGS84 Length)")
-    cable_rows = [{"Route Name": c["name"], "Segments": len(c.get("geojson", {}).get("features", [])), "Total Length (km)": round(c.get("length_km", 0), 2)} for c in active_cables]
-    cable_df = pd.DataFrame(cable_rows)
+    cable_df = pd.DataFrame([{"Route Name": c["name"], "Segments": len(c.get("geojson", {}).get("features", [])), "Total Length (km)": round(c.get("length_km", 0), 2)} for c in active_cables])
     st.dataframe(cable_df, use_container_width=True, hide_index=True)
-    st.caption(f"**Combined Active Cable Length:** {cable_df['Total Length (km)'].sum():,.2f} km")
 
 if not df.empty:
     st.subheader("📊 Maritime Legal Zone Breakdown")
@@ -139,6 +121,6 @@ if not df.empty:
     log_view = df[["timestamp", "latitude", "longitude", "sog_knots", "op_mode", "country_area", "legal_zone", "segment_km", "source"]].sort_values("timestamp", ascending=False).copy()
     log_view["segment_km"] = log_view["segment_km"].round(2)
     st.dataframe(log_view, use_container_width=True, hide_index=True)
-    st.download_button("📥 Download Filtered Waypoint & Distance Report (CSV)", data=log_view.to_csv(index=False).encode("utf-8"), file_name=f"CS_Clipper_Report_{datetime.now(timezone.utc).strftime('%Y%m%d')}.csv", mime="text/csv")
+    st.download_button("📥 Download Filtered Report (CSV)", data=log_view.to_csv(index=False).encode("utf-8"), file_name=f"CS_Clipper_Report_{datetime.now(timezone.utc).strftime('%Y%m%d')}.csv", mime="text/csv")
 elif not active_cables:
-    st.warning("No telemetry records or active cable routes selected. Log a waypoint above or add a KML route in the sidebar!")
+    st.warning("No telemetry records or active cable routes selected. Drop a DPR PDF above or add a KML route in the sidebar!")
