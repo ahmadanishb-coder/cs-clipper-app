@@ -1,4 +1,3 @@
-import asyncio
 import base64
 import json
 import os
@@ -138,5 +137,19 @@ if not df.empty:
         st.dataframe(legal_summary, use_container_width=True, hide_index=True)
     with col_right:
         st.bar_chart(df.groupby("legal_zone")["segment_km"].sum(), horizontal=True)
+
+    st.subheader("📋 Logged Waypoint & Telemetry Records")
+    display_cols = ["timestamp", "latitude", "longitude", "sog_knots", "op_mode", "country_area", "legal_zone", "segment_km", "source"]
+    log_view = df[display_cols].sort_values("timestamp", ascending=False).copy()
+    log_view["segment_km"] = log_view["segment_km"].round(2)
+    st.dataframe(log_view, use_container_width=True, hide_index=True)
+
+    csv_export = log_view.to_csv(index=False).encode("utf-8")
+    st.download_button(
+        label="📥 Download Filtered Waypoint & Distance Report (CSV)",
+        data=csv_export,
+        file_name=f"CS_Clipper_Report_{datetime.now(timezone.utc).strftime('%Y%m%d')}.csv",
+        mime="text/csv"
+    )
 else:
     st.warning("No telemetry records found yet. Tap '➕ Log Manual Position / Port Call' above to add your first waypoint!")
