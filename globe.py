@@ -20,8 +20,9 @@ def render_cesium_globe(df, cable_geojson=None, cesium_ion_token=""):
         })
 
     cable_json_str = json.dumps(cable_geojson) if cable_geojson else "null"
-    cesium_js = "https://cesium.com"
-    cesium_css = "https://cesium.com"
+    cesium_base = "https://cesium.com"
+    cesium_js = f"{cesium_base}/Cesium.js"
+    cesium_css = f"{cesium_base}/Widgets/widgets.css"
     tile_url = "https://cartocdn.com{z}/{x}/{y}.png"
 
     html_parts = [
@@ -46,10 +47,10 @@ def render_cesium_globe(df, cable_geojson=None, cesium_ion_token=""):
         '<script>',
         f'const ionToken = "{cesium_ion_token}";',
         'if (ionToken) { Cesium.Ion.defaultAccessToken = ionToken; }',
-        'const viewer = new Cesium.Viewer("cesiumContainer", { baseLayerPicker: true, geocoder: false, homeButton: true, sceneModePicker: true, navigationHelpButton: false, animation: false, timeline: false });',
+        'const viewer = new Cesium.Viewer("cesiumContainer", { baseLayerPicker: false, geocoder: false, homeButton: true, sceneModePicker: true, navigationHelpButton: false, animation: false, timeline: false });',
         'if (!ionToken) {',
         '  viewer.imageryLayers.removeAll();',
-        f'  viewer.imageryLayers.addImageryProvider(new Cesium.UrlTemplateImageryProvider({{ url: "{tile_url}", credit: "CartoDB / OpenStreetMap" }}));',
+        f'  viewer.imageryLayers.addImageryProvider(new Cesium.UrlTemplateImageryProvider({{ url: "{tile_url}", credit: "CartoDB" }}));',
         '}',
         f'const trackData = {json.dumps(coords_payload)};',
         f'const cableGeoJson = {cable_json_str};',
