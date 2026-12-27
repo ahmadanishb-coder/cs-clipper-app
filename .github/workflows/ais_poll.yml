@@ -23,7 +23,9 @@ jobs:
         run: python collector.py
       - name: Save new ping to CSV
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@https://github.com"
-          git add cs_clipper_ais_log.csv
-          git diff --staged --quiet || (git commit -m "Auto-log CS Clipper AIS ping" && git push)
+          if [ -f "cs_clipper_ais_log.csv" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@https://github.com"
+            git add cs_clipper_ais_log.csv
+            git diff --staged --quiet || (git commit -m "Auto-log CS Clipper AIS ping" && git push)
+          fi
