@@ -1,47 +1,11 @@
 import json
 from datetime import datetime, timedelta
 import pandas as pd
-import pyproj
 import streamlit as st
+from geo import calculate_wgs84_km, classify_maritime_zone
 from globe import render_cesium_globe
 
-st.set_page_config(
-    page_title="CS Clipper | 3D WGS84 AIS & Cable Operations Tracker",
-    page_icon="🚢",
-    layout="wide",
-    initial_sidebar_state="collapsed"
-)
-
-WGS84_GEOD = pyproj.Geod(ellps="WGS84")
-
-def calculate_wgs84_km(lat1, lon1, lat2, lon2):
-    if pd.isna(lat1) or pd.isna(lat2):
-        return 0.0
-    _, _, dist_meters = WGS84_GEOD.inv(lon1, lat1, lon2, lat2)
-    return dist_meters / 1000.0
-
-MARITIME_ZONES = [
-    ("Southeast Asia", "Singapore", "Territorial Waters (12 NM)", 1.15, 1.48, 103.60, 104.10),
-    ("Southeast Asia", "Indonesia (Batam/Riau)", "Territorial Waters (12 NM)", 0.80, 1.15, 103.80, 104.60),
-    ("Southeast Asia", "Malaysia", "Exclusive Economic Zone (EEZ)", 1.48, 7.00, 100.00, 119.00),
-    ("Southeast Asia", "Indonesia", "Exclusive Economic Zone (EEZ)", -10.00, 4.50, 95.00, 141.00),
-    ("Southeast Asia", "Philippines", "Exclusive Economic Zone (EEZ)", 4.50, 21.00, 116.00, 127.00),
-    ("Southeast Asia", "South China Sea", "International Waters (High Seas)", 5.00, 22.00, 110.00, 118.00),
-    ("Pacific Ocean", "Japan", "Territorial Waters (12 NM)", 30.00, 36.00, 130.00, 141.00),
-    ("Pacific Ocean", "Japan", "Exclusive Economic Zone (EEZ)", 24.00, 45.00, 123.00, 150.00),
-    ("Pacific Ocean", "Guam / US", "Exclusive Economic Zone (EEZ)", 12.00, 16.00, 143.00, 147.00),
-    ("Pacific Ocean", "North Pacific", "International Waters (High Seas)", 10.00, 50.00, 140.00, -130.00),
-]
-
-def classify_maritime_zone(lat, lon):
-    for macro, country, legal_type, min_lat, max_lat, min_lon, max_lon in MARITIME_ZONES:
-        if min_lat <= lat <= max_lat:
-            if min_lon <= max_lon and (min_lon <= lon <= max_lon):
-                return macro, country, legal_type
-            elif min_lon > max_lon and (lon >= min_lon or lon <= max_lon):
-                return macro, country, legal_type
-    macro = "Pacific Ocean" if (lon > 125 or lon < -100) else "Southeast Asia"
-    return macro, "High Seas", "International Waters (High Seas)"
+st.set_page_config(page_title="CS Clipper | 3D WGS84 Tracker", page_icon="🚢", layout="wide", initial_sidebar_state="collapsed")
 
 @st.cache_data
 def generate_sample_ais_data():
@@ -67,12 +31,9 @@ def generate_sample_ais_data():
     ]
     rows = []
     for i in range(len(waypoints) - 1):
-        t1 = datetime.strptime(waypoints[i][0], "%Y-%m-%d %H:%M")
-        t2 = datetime.strptime(waypoints[i+1][0], "%Y-%m-%d %H:%M")
-        steps = 12
-        for s in range(steps):
-            frac = s / steps
-            t = t1 + (t2 - t1) * frac
+        t1, t2 = datetime.strptime(waypoints[i][0], "%Y-%m-%d %H:%M"), datetime.strptime(waypoints[i+1][0], "%Y-%m-%d %H:%M")
+        for s in range(12):
+            frac = s / 12
             lat = waypoints[i][1] + (waypoints[i+1][1] - waypoints[i][1]) * frac
             lon1, lon2 = waypoints[i][2], waypoints[i+1][2]
             if abs(lon2 - lon1) > 180:
@@ -83,48 +44,18 @@ def generate_sample_ais_data():
                     lon -= 360
             else:
                 lon = lon1 + (lon2 - lon1) * frac
-            rows.append({
-                "timestamp": t,
-                "latitude": round(lat, 5),
-                "longitude": round(lon, 5),
-                "sog_knots": waypoints[i][3],
-                "nav_status": waypoints[i][4]
-            })
+            rows.append({"timestamp": t1 + (t2 - t1) * frac, "latitude": round(lat, 5), "longitude": round(lon, 5), "sog_knots": waypoints[i][3], "nav_status": waypoints[i][4]})
     last = waypoints[-1]
-    rows.append({
-        "timestamp": datetime.strptime(last[0], "%Y-%m-%d %H:%M"),
-        "latitude": last[1],
-        "longitude": last[2],
-        "sog_knots": last[3],
-        "nav_status": last[4]
-    })
+    rows.append({"timestamp": datetime.strptime(last[0], "%Y-%m-%d %H:%M"), "latitude": last[1], "longitude": last[2], "sog_knots": last[3], "nav_status": last[4]})
     return pd.DataFrame(rows)
 
 def process_telemetry(df):
     df = df.sort_values("timestamp").reset_index(drop=True)
-    df["prev_lat"] = df["latitude"].shift(1)
-    df["prev_lon"] = df["longitude"].shift(1)
-    df["prev_time"] = df["timestamp"].shift(1)
-
-    df["segment_km"] = df.apply(
-        lambda r: calculate_wgs84_km(r["prev_lat"], r["prev_lon"], r["latitude"], r["longitude"]),
-        axis=1
-    )
-    df["segment_hours"] = (df["timestamp"] - df["prev_time"]).dt.total_seconds().fillna(0) / 3600.0
-    df["sog_kmh"] = df["sog_knots"] * 1.852
-
-    def get_op_mode(row):
-        if "Restricted" in str(row["nav_status"]) or (0.5 < row["sog_knots"] <= 4.5):
-            return "Cable Laying / Repair"
-        elif row["sog_knots"] <= 0.5 or "Moored" in str(row["nav_status"]):
-            return "Port Stay / Station Keeping"
-        return "Transit"
-
-    df["op_mode"] = df.apply(get_op_mode, axis=1)
+    df["segment_km"] = df.apply(lambda r: calculate_wgs84_km(r["latitude"], r["longitude"], df["latitude"].shift(1).loc[r.name], df["longitude"].shift(1).loc[r.name]), axis=1)
+    df["segment_hours"] = (df["timestamp"] - df["timestamp"].shift(1)).dt.total_seconds().fillna(0) / 3600.0
+    df["op_mode"] = df.apply(lambda r: "Cable Laying / Repair" if ("Restricted" in str(r["nav_status"]) or 0.5 < r["sog_knots"] <= 4.5) else ("Port Stay / Station Keeping" if r["sog_knots"] <= 0.5 or "Moored" in str(r["nav_status"]) else "Transit"), axis=1)
     zones = df.apply(lambda r: classify_maritime_zone(r["latitude"], r["longitude"]), axis=1)
-    df["macro_region"] = [z[0] for z in zones]
-    df["country_area"] = [z[1] for z in zones]
-    df["legal_zone"] = [z[2] for z in zones]
+    df["macro_region"], df["country_area"], df["legal_zone"] = [z[0] for z in zones], [z[1] for z in zones], [z[2] for z in zones]
     return df
 
 st.title("🚢 CS Clipper — 3D WGS84 Cable Operations Tracker")
@@ -132,41 +63,22 @@ st.caption("True WGS84 Ellipsoid | Distances in Kilometers (km) | Maritime Legal
 
 with st.sidebar:
     st.header("1. Data & Imagery")
-    ion_token = st.text_input("Cesium Ion Token (Optional for Satellite)", type="password")
+    ion_token = st.text_input("Cesium Ion Token (Optional)", type="password")
     uploaded_ais = st.file_uploader("Upload AIS CSV", type=["csv"])
     uploaded_cable = st.file_uploader("Upload Cable Route (GeoJSON)", type=["geojson", "json"])
-
     st.header("2. Filters")
     macro_region = st.radio("Macro Region", ["All Regions", "Southeast Asia", "Pacific Ocean"], index=0)
-    date_range = st.date_input(
-        "Date Range",
-        value=(datetime(2022, 9, 1), datetime(2026, 12, 31)),
-        min_value=datetime(2022, 9, 1),
-        max_value=datetime(2026, 12, 31)
-    )
-    op_filter = st.multiselect(
-        "Operational Status",
-        ["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"],
-        default=["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"]
-    )
+    date_range = st.date_input("Date Range", value=(datetime(2022, 9, 1), datetime(2026, 12, 31)), min_value=datetime(2022, 9, 1), max_value=datetime(2026, 12, 31))
+    op_filter = st.multiselect("Operational Status", ["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"], default=["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"])
 
-if uploaded_ais is not None:
-    raw_df = pd.read_csv(uploaded_ais)
-    raw_df["timestamp"] = pd.to_datetime(raw_df["timestamp"])
-else:
-    raw_df = generate_sample_ais_data()
-
-cable_geojson = json.load(uploaded_cable) if uploaded_cable is not None else None
+raw_df = pd.read_csv(uploaded_ais).assign(timestamp=lambda d: pd.to_datetime(d["timestamp"])) if uploaded_ais else generate_sample_ais_data()
+cable_geojson = json.load(uploaded_cable) if uploaded_cable else None
 df = process_telemetry(raw_df)
 
 if isinstance(date_range, tuple) and len(date_range) == 2:
-    start_dt = pd.to_datetime(date_range[0])
-    end_dt = pd.to_datetime(date_range[1]) + timedelta(days=1)
-    df = df[(df["timestamp"] >= start_dt) & (df["timestamp"] <= end_dt)]
-
+    df = df[(df["timestamp"] >= pd.to_datetime(date_range[0])) & (df["timestamp"] <= pd.to_datetime(date_range[1]) + timedelta(days=1))]
 if macro_region != "All Regions":
     df = df[df["macro_region"] == macro_region]
-
 df = df[df["op_mode"].isin(op_filter)]
 
 c1, c2, c3, c4 = st.columns(4)
@@ -177,22 +89,13 @@ c4.metric("Transit Distance", f"{df[df['op_mode'] == 'Transit']['segment_km'].su
 
 if not df.empty:
     render_cesium_globe(df, cable_geojson=cable_geojson, cesium_ion_token=ion_token)
-else:
-    st.warning("No telemetry points match the selected filters.")
-
-st.subheader("📊 Maritime Legal Zone Breakdown")
-if not df.empty:
+    st.subheader("📊 Maritime Legal Zone Breakdown")
     col_left, col_right = st.columns(2)
     with col_left:
-        legal_summary = (
-            df.groupby(["legal_zone", "country_area"], as_index=False)
-            .agg(Distance_km=("segment_km", "sum"), Duration_hrs=("segment_hours", "sum"))
-            .sort_values("Distance_km", ascending=False)
-        )
-        legal_summary["Distance_km"] = legal_summary["Distance_km"].round(1)
-        legal_summary["Duration_hrs"] = legal_summary["Duration_hrs"].round(1)
+        legal_summary = df.groupby(["legal_zone", "country_area"], as_index=False).agg(Distance_km=("segment_km", "sum"), Duration_hrs=("segment_hours", "sum")).sort_values("Distance_km", ascending=False)
+        legal_summary["Distance_km"], legal_summary["Duration_hrs"] = legal_summary["Distance_km"].round(1), legal_summary["Duration_hrs"].round(1)
         st.dataframe(legal_summary, use_container_width=True, hide_index=True)
-
     with col_right:
-        zone_totals = df.groupby("legal_zone")["segment_km"].sum().reset_index()
-        st.bar_chart(zone_totals.set_index("legal_zone")["segment_km"], horizontal=True)
+        st.bar_chart(df.groupby("legal_zone")["segment_km"].sum(), horizontal=True)
+else:
+    st.warning("No telemetry points match the selected filters.")
