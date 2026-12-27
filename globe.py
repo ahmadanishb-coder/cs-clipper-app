@@ -1,24 +1,27 @@
 import pydeck as pdk
 import streamlit as st
 
-def render_cesium_globe(df, cable_geojson=None, cesium_ion_token=""):
+def render_cesium_globe(df, active_cables=None, cesium_ion_token=""):
     layers = []
     center_lat, center_lon, zoom_level = 10.0, 125.0, 2.2
 
-    # 1. Plot Uploaded Submarine Cable Route (Purple PathLayer)
+    # 1. Plot All Active Toggled Submarine Cable Routes
     cable_paths = []
-    if cable_geojson and "features" in cable_geojson:
-        for feat in cable_geojson["features"]:
-            geom = feat.get("geometry", {})
-            gtype = geom.get("type", "")
-            coords = geom.get("coordinates", [])
-            name = feat.get("properties", {}).get("name", "Submarine Cable Route")
-            if gtype == "LineString" and len(coords) >= 2:
-                cable_paths.append({"path": coords, "name": name})
-            elif gtype == "MultiLineString":
-                for line in coords:
-                    if len(line) >= 2:
-                        cable_paths.append({"path": line, "name": name})
+    if active_cables:
+        for cable in active_cables:
+            label = cable.get("name", "Submarine Cable")
+            color = cable.get("color", [168, 85, 247, 240])
+            geojson = cable.get("geojson", {})
+            for feat in geojson.get("features", []):
+                geom = feat.get("geometry", {})
+                gtype = geom.get("type", "")
+                coords = geom.get("coordinates", [])
+                if gtype == "LineString" and len(coords) >= 2:
+                    cable_paths.append({"path": coords, "name": f"Cable: {label}", "color": color})
+                elif gtype == "MultiLineString":
+                    for line in coords:
+                        if len(line) >= 2:
+                            cable_paths.append({"path": line, "name": f"Cable: {label}", "color": color})
 
     if cable_paths:
         layers.append(
@@ -26,18 +29,17 @@ def render_cesium_globe(df, cable_geojson=None, cesium_ion_token=""):
                 "PathLayer",
                 data=cable_paths,
                 get_path="path",
-                get_color=[168, 85, 247, 240],
+                get_color="color",
                 width_scale=20,
                 width_min_pixels=3,
                 pickable=True,
             )
         )
-        # Default map center to cable midpoint if vessel log is empty
         first_path = cable_paths[0]["path"]
         mid_pt = first_path[len(first_path) // 2]
         center_lon, center_lat, zoom_level = float(mid_pt[0]), float(mid_pt[1]), 4.0
 
-    # 2. Plot CS Clipper Vessel Track & Latest Position (if data exists)
+    # 2. Plot CS Clipper Vessel Track & Latest Position
     if df is not None and not df.empty:
         segments = []
         for i in range(len(df) - 1):
@@ -113,4 +115,4 @@ def render_cesium_globe(df, cable_geojson=None, cesium_ion_token=""):
     )
 
     st.pydeck_chart(deck, use_container_width=True)
-    st.caption("🗺️ **Map Legend:** Purple = Uploaded KML/GeoJSON Cable Route • Cyan = Transit • Amber = Cable Ops • Red = Latest Fix")
+    st.caption("🗺️ **Map Legend:** Purple/Magenta/Pink = Active Cable Routes • Cyan = Transit • Amber = Cable Ops • Red = Latest Fix")
