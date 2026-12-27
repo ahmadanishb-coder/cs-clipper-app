@@ -6,7 +6,6 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 import pandas as pd
 import streamlit as st
-import websockets
 from geo import calculate_wgs84_km, classify_maritime_zone
 from globe import render_cesium_globe
 
@@ -49,6 +48,8 @@ def load_telemetry_log():
     return pd.DataFrame(columns=["timestamp", "latitude", "longitude", "sog_knots", "nav_status", "source"])
 
 def process_telemetry(df):
+    df = df.copy()
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
     df = df.sort_values("timestamp").drop_duplicates(subset=["timestamp"]).reset_index(drop=True)
     df["segment_km"] = df.apply(lambda r: calculate_wgs84_km(r["latitude"], r["longitude"], df["latitude"].shift(1).loc[r.name], df["longitude"].shift(1).loc[r.name]), axis=1)
     df["segment_hours"] = (df["timestamp"] - df["timestamp"].shift(1)).dt.total_seconds().fillna(0) / 3600.0
@@ -96,14 +97,16 @@ with st.sidebar:
     op_filter = st.multiselect("Operational Status", ["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"], default=["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"])
 
 raw_df = load_telemetry_log()
-if "manual_rows" in st.session_state:
-    raw_df = pd.concat([raw_df, pd.DataFrame(st.session_state["manual_rows"])], ignore_index=True)
+if "manual_rows" in st.session_state and st.session_state["manual_rows"]:
+    manual_df = pd.DataFrame(st.session_state["manual_rows"])
+    raw_df = manual_df if raw_df.empty else pd.concat([raw_df, manual_df], ignore_index=True)
+
 if uploaded_ais is not None:
     extra_df = pd.read_csv(uploaded_ais)
     extra_df["timestamp"] = pd.to_datetime(extra_df["timestamp"])
     if "source" not in extra_df.columns:
         extra_df["source"] = "Uploaded DPR"
-    raw_df = pd.concat([raw_df, extra_df], ignore_index=True)
+    raw_df = extra_df if raw_df.empty else pd.concat([raw_df, extra_df], ignore_index=True)
 
 cable_geojson = json.load(uploaded_cable) if uploaded_cable is not None else None
 df = process_telemetry(raw_df) if not raw_df.empty else raw_df
