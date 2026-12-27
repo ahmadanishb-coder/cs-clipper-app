@@ -21,7 +21,7 @@ def push_row_to_github(new_row_csv):
     token = st.secrets.get("GITHUB_TOKEN", os.environ.get("GITHUB_TOKEN", "")).strip()
     if not token:
         return False, "Saved for this session only. Add GITHUB_TOKEN in Streamlit Secrets to save permanently to GitHub."
-    api_url = f"https://github.com{GITHUB_REPO}/contents/{LOG_FILE}"
+    api_url = "https://github.com" + GITHUB_REPO + "/contents/" + LOG_FILE
     headers = {"Authorization": f"token {token}", "Accept": "application/vnd.github.v3+json"}
     req = urllib.request.Request(api_url, headers=headers)
     with urllib.request.urlopen(req) as resp:
@@ -118,6 +118,11 @@ if not df.empty:
         df = df[df["macro_region"] == macro_region]
     df = df[df["op_mode"].isin(op_filter)]
 
+if cable_geojson is not None:
+    st.success(f"🟣 Loaded **{len(cable_geojson.get('features', []))}** cable route segment(s) from **{uploaded_cable.name}**.")
+elif uploaded_cable is not None:
+    st.error("Could not find any LineString coordinates inside that KML/KMZ file. Make sure it contains path/route lines.")
+
 if not df.empty:
     latest = df.iloc[-1]
     st.info(f"**Latest Position ({latest['source']}):** {latest['timestamp'].strftime('%Y-%m-%d %H:%M UTC')} | **{latest['latitude']:.4f}°, {latest['longitude']:.4f}°** | {latest['country_area']} ({latest['legal_zone']}) | Mode: **{latest['op_mode']}**")
@@ -128,8 +133,10 @@ if not df.empty:
     c3.metric("Cable Ops Hours", f"{df[df['op_mode'] == 'Cable Laying / Repair']['segment_hours'].sum():,.0f} hrs")
     c4.metric("Transit Distance", f"{df[df['op_mode'] == 'Transit']['segment_km'].sum():,.1f} km")
 
+if not df.empty or cable_geojson is not None:
     render_cesium_globe(df, cable_geojson=cable_geojson)
 
+if not df.empty:
     st.subheader("📊 Maritime Legal Zone Breakdown")
     col_left, col_right = st.columns(2)
     with col_left:
@@ -152,5 +159,5 @@ if not df.empty:
         file_name=f"CS_Clipper_Report_{datetime.now(timezone.utc).strftime('%Y%m%d')}.csv",
         mime="text/csv"
     )
-else:
-    st.warning("No telemetry records found yet. Tap '➕ Log Manual Position / Port Call' above to add your first waypoint!")
+elif cable_geojson is None:
+    st.warning("No telemetry records found yet. Log a waypoint above or upload a KML cable route in the sidebar!")
