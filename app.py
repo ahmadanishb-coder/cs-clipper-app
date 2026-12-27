@@ -1,17 +1,42 @@
+import asyncio
+import base64
 import json
 import os
-from datetime import datetime, timedelta
+import urllib.request
+from datetime import datetime, timedelta, timezone
 import pandas as pd
 import streamlit as st
+import websockets
 from geo import calculate_wgs84_km, classify_maritime_zone
 from globe import render_cesium_globe
 
 VESSEL_NAME = "CS CLIPPER"
 VESSEL_IMO = "9236200"
 VESSEL_MMSI = "236765000"
+GITHUB_REPO = "ahmadanishb-coder/cs-clipper-app"
 LOG_FILE = "cs_clipper_ais_log.csv"
 
 st.set_page_config(page_title="CS Clipper (IMO 9236200) | AIS & DPR Tracker", page_icon="🚢", layout="wide", initial_sidebar_state="collapsed")
+
+def push_row_to_github(new_row_csv):
+    token = st.secrets.get("GITHUB_TOKEN", os.environ.get("GITHUB_TOKEN", "")).strip()
+    if not token:
+        return False, "Saved for this session only. Add GITHUB_TOKEN in Streamlit Secrets to save permanently to GitHub."
+    api_url = f"https://github.com{GITHUB_REPO}/contents/{LOG_FILE}"
+    headers = {"Authorization": f"token {token}", "Accept": "application/vnd.github.v3+json"}
+    req = urllib.request.Request(api_url, headers=headers)
+    with urllib.request.urlopen(req) as resp:
+        file_info = json.loads(resp.read().decode())
+    current_text = base64.b64decode(file_info["content"]).decode("utf-8").rstrip("\n")
+    updated_text = f"{current_text}\n{new_row_csv}\n"
+    payload = json.dumps({
+        "message": "Log manual waypoint from mobile dashboard",
+        "content": base64.b64encode(updated_text.encode("utf-8")).decode("utf-8"),
+        "sha": file_info["sha"]
+    }).encode("utf-8")
+    put_req = urllib.request.Request(api_url, data=payload, headers=headers, method="PUT")
+    urllib.request.urlopen(put_req)
+    return True, "Saved permanently to GitHub cs_clipper_ais_log.csv!"
 
 def load_telemetry_log():
     if os.path.exists(LOG_FILE):
@@ -35,6 +60,29 @@ def process_telemetry(df):
 st.title(f"🚢 {VESSEL_NAME} (IMO: {VESSEL_IMO} | MMSI: {VESSEL_MMSI})")
 st.caption("Unified Historical DPR + Automated 6-Hour Live AIS Dashboard | WGS84 Distance (km)")
 
+with st.expander("➕ Log Manual Position / Port Call (Mobile Entry)", expanded=False):
+    with st.form("manual_entry_form", clear_on_submit=True):
+        col_a, col_b = st.columns(2)
+        entry_date = col_a.date_input("Date (UTC)", value=datetime.now(timezone.utc).date())
+        entry_time = col_b.time_input("Time (UTC)", value=datetime.now(timezone.utc).time().replace(second=0, microsecond=0))
+        col_c, col_d = st.columns(2)
+        lat_in = col_c.number_input("Latitude (Decimal °, e.g. 1.2650)", min_value=-90.0, max_value=90.0, value=1.2650, format="%.5f")
+        lon_in = col_d.number_input("Longitude (Decimal °, e.g. 103.8200)", min_value=-180.0, max_value=180.0, value=103.8200, format="%.5f")
+        col_e, col_f = st.columns(2)
+        sog_in = col_e.number_input("Speed (Knots)", min_value=0.0, max_value=25.0, value=2.5, step=0.1)
+        status_in = col_f.selectbox("Activity / Nav Status", ["Restricted Maneuverability", "Underway using Engine", "Moored / Port Stay"])
+        submitted = st.form_submit_button("💾 Save Waypoint to Log")
+        if submitted:
+            ts_str = f"{entry_date} {entry_time.strftime('%H:%M:%S')}"
+            new_row = {"timestamp": pd.to_datetime(ts_str), "latitude": lat_in, "longitude": lon_in, "sog_knots": sog_in, "nav_status": status_in, "source": "Manual Entry"}
+            st.session_state.setdefault("manual_rows", []).append(new_row)
+            csv_line = f"{ts_str},{lat_in:.5f},{lon_in:.5f},{sog_in:.1f},{status_in},Manual Entry"
+            try:
+                ok, msg = push_row_to_github(csv_line)
+                st.success(msg) if ok else st.info(msg)
+            except Exception as e:
+                st.warning(f"Added to session view (GitHub sync skipped: {e})")
+
 with st.sidebar:
     st.header("1. Data & Overlays")
     if st.button("🔄 Refresh Latest AIS Log"):
@@ -44,10 +92,12 @@ with st.sidebar:
 
     st.header("2. Filters")
     macro_region = st.radio("Macro Region", ["All Regions", "Southeast Asia", "Pacific Ocean"], index=0)
-    date_range = st.date_input("Date Range", value=(datetime(2022, 9, 1), datetime(2026, 12, 31)), min_value=datetime(2022, 9, 1), max_value=datetime(2026, 12, 31))
+    date_range = st.date_input("Date Range", value=(datetime(2022, 1, 1), datetime(2026, 12, 31)), min_value=datetime(2022, 1, 1), max_value=datetime(2026, 12, 31))
     op_filter = st.multiselect("Operational Status", ["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"], default=["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"])
 
 raw_df = load_telemetry_log()
+if "manual_rows" in st.session_state:
+    raw_df = pd.concat([raw_df, pd.DataFrame(st.session_state["manual_rows"])], ignore_index=True)
 if uploaded_ais is not None:
     extra_df = pd.read_csv(uploaded_ais)
     extra_df["timestamp"] = pd.to_datetime(extra_df["timestamp"])
@@ -86,4 +136,4 @@ if not df.empty:
     with col_right:
         st.bar_chart(df.groupby("legal_zone")["segment_km"].sum(), horizontal=True)
 else:
-    st.warning("No telemetry records found yet. Add your DPR rows to cs_clipper_ais_log.csv or run the GitHub Action collector.")
+    st.warning("No telemetry records found yet. Tap '➕ Log Manual Position / Port Call' above to add your first waypoint!")
