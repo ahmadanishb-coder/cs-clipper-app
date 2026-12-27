@@ -1,91 +1,101 @@
-import json
-import streamlit.components.v1 as components
+import pydeck as pdk
+import streamlit as st
 
 def render_cesium_globe(df, cable_geojson=None, cesium_ion_token=""):
-    coords_payload = []
-    for _, row in df.iterrows():
-        color = "#00f2fe"
-        if row["op_mode"] == "Cable Laying / Repair":
-            color = "#ff9f1c"
-        elif row["op_mode"] == "Port Stay / Station Keeping":
-            color = "#2ec4b6"
-        coords_payload.append({
-            "lat": row["latitude"],
-            "lon": row["longitude"],
-            "time": row["timestamp"].strftime("%Y-%m-%d %H:%M UTC"),
-            "mode": row["op_mode"],
-            "zone": f"{row['country_area']} - {row['legal_zone']}",
-            "km": round(row["segment_km"], 2),
-            "color": color
+    segments = []
+    for i in range(len(df) - 1):
+        r1 = df.iloc[i]
+        r2 = df.iloc[i + 1]
+        color = [0, 242, 254, 220]
+        if r2["op_mode"] == "Cable Laying / Repair":
+            color = [255, 159, 28, 240]
+        elif r2["op_mode"] == "Port Stay / Station Keeping":
+            color = [46, 196, 182, 220]
+
+        segments.append({
+            "start": [float(r1["longitude"]), float(r1["latitude"])],
+            "end": [float(r2["longitude"]), float(r2["latitude"])],
+            "color": color,
+            "time": r2["timestamp"].strftime("%Y-%m-%d %H:%M UTC"),
+            "mode": r2["op_mode"],
+            "zone": f"{r2['country_area']} ({r2['legal_zone']})",
+            "km": f"{r2['segment_km']:.1f} km"
         })
 
-    cable_json_str = json.dumps(cable_geojson) if cable_geojson else "null"
-    cesium_base = "https://cesium.com"
-    cesium_js = f"{cesium_base}/Cesium.js"
-    cesium_css = f"{cesium_base}/Widgets/widgets.css"
-    tile_url = "https://cartocdn.com{z}/{x}/{y}.png"
+    latest = df.iloc[-1]
+    latest_df = [{
+        "lon": float(latest["longitude"]),
+        "lat": float(latest["latitude"]),
+        "time": latest["timestamp"].strftime("%Y-%m-%d %H:%M UTC"),
+        "mode": latest["op_mode"],
+        "zone": f"{latest['country_area']} ({latest['legal_zone']})",
+        "km": "Latest Position"
+    }]
 
-    html_parts = [
-        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">',
-        '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-        f'<script src="{cesium_js}"></script>',
-        f'<link href="{cesium_css}" rel="stylesheet">',
-        '<style>',
-        'html, body, #cesiumContainer { width: 100%; height: 560px; margin: 0; padding: 0; overflow: hidden; background: #0b0f19; font-family: sans-serif; }',
-        '#scaleBar { position: absolute; bottom: 28px; right: 12px; z-index: 999; background: rgba(15, 23, 42, 0.85); color: #e2e8f0; padding: 6px 12px; border-radius: 6px; border: 1px solid #334155; font-size: 12px; pointer-events: none; }',
-        '#legendBox { position: absolute; top: 12px; left: 12px; z-index: 999; background: rgba(15, 23, 42, 0.85); color: #f8fafc; padding: 8px 12px; border-radius: 8px; border: 1px solid #334155; font-size: 11px; line-height: 1.5; }',
-        '.dot { height: 9px; width: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; }',
-        '</style></head><body>',
-        '<div id="cesiumContainer"></div>',
-        '<div id="legendBox"><b>CS Clipper (WGS84 3D Ellipsoid)</b><br>',
-        '<span class="dot" style="background:#00f2fe;"></span>Transit<br>',
-        '<span class="dot" style="background:#ff9f1c;"></span>Cable Laying / Repair<br>',
-        '<span class="dot" style="background:#2ec4b6;"></span>Port Stay<br>',
-        '<span class="dot" style="background:#ef4444;"></span>Latest Position<br>',
-        '<span class="dot" style="background:#a855f7;"></span>Cable Route (GeoJSON)</div>',
-        '<div id="scaleBar">WGS84 Scale: Calculating...</div>',
-        '<script>',
-        f'const ionToken = "{cesium_ion_token}";',
-        'if (ionToken) { Cesium.Ion.defaultAccessToken = ionToken; }',
-        'const viewer = new Cesium.Viewer("cesiumContainer", { baseLayerPicker: false, geocoder: false, homeButton: true, sceneModePicker: true, navigationHelpButton: false, animation: false, timeline: false });',
-        'if (!ionToken) {',
-        '  viewer.imageryLayers.removeAll();',
-        f'  viewer.imageryLayers.addImageryProvider(new Cesium.UrlTemplateImageryProvider({{ url: "{tile_url}", credit: "CartoDB" }}));',
-        '}',
-        f'const trackData = {json.dumps(coords_payload)};',
-        f'const cableGeoJson = {cable_json_str};',
-        'for (let i = 0; i < trackData.length - 1; i++) {',
-        '  const p1 = trackData[i]; const p2 = trackData[i + 1];',
-        '  viewer.entities.add({',
-        '    name: "CS Clipper Track",',
-        '    polyline: { positions: Cesium.Cartesian3.fromDegreesArray([p1.lon, p1.lat, p2.lon, p2.lat]), width: 3.5, material: Cesium.Color.fromCssColorString(p2.color), arcType: Cesium.ArcType.GEODESIC },',
-        '    description: "Time: " + p2.time + " | Mode: " + p2.mode + " | Zone: " + p2.zone + " | Distance: " + p2.km + " km"',
-        '  });',
-        '}',
-        'if (trackData.length > 0) {',
-        '  const latest = trackData[trackData.length - 1];',
-        '  viewer.entities.add({',
-        '    position: Cesium.Cartesian3.fromDegrees(latest.lon, latest.lat),',
-        '    point: { pixelSize: 12, color: Cesium.Color.RED, outlineColor: Cesium.Color.WHITE, outlineWidth: 2 },',
-        '    label: { text: "CS CLIPPER", font: "13px sans-serif", fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 2, style: Cesium.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cesium.Cartesian2(0, -18) },',
-        '    description: "Latest Fix: " + latest.time + " | WGS84: " + latest.lat.toFixed(4) + ", " + latest.lon.toFixed(4) + " | Zone: " + latest.zone',
-        '  });',
-        '  viewer.camera.flyTo({ destination: Cesium.Cartesian3.fromDegrees(latest.lon, latest.lat, 4500000.0) });',
-        '}',
-        'if (cableGeoJson) {',
-        '  Cesium.GeoJsonDataSource.load(cableGeoJson, { stroke: Cesium.Color.fromCssColorString("#a855f7"), strokeWidth: 4, clampToGround: true }).then(function(ds) { viewer.dataSources.add(ds); });',
-        '}',
-        'function updateScaleBar() {',
-        '  const w = viewer.scene.canvas.clientWidth; const h = viewer.scene.canvas.clientHeight;',
-        '  const lPos = viewer.scene.globe.pick(viewer.camera.getPickRay(new Cesium.Cartesian2(w * 0.35, h * 0.5)), viewer.scene);',
-        '  const rPos = viewer.scene.globe.pick(viewer.camera.getPickRay(new Cesium.Cartesian2(w * 0.65, h * 0.5)), viewer.scene);',
-        '  if (lPos && rPos) {',
-        '    const g = new Cesium.EllipsoidGeodesic(Cesium.Cartographic.fromCartesian(lPos), Cesium.Cartographic.fromCartesian(rPos), Cesium.Ellipsoid.WGS84);',
-        '    document.getElementById("scaleBar").innerText = "WGS84 Span: " + (g.surfaceDistance / 1000.0).toFixed(1) + " km";',
-        '  }',
-        '}',
-        'viewer.camera.changed.addEventListener(updateScaleBar);',
-        'setTimeout(updateScaleBar, 1200);',
-        '</script></body></html>'
+    layers = [
+        pdk.Layer(
+            "TileLayer",
+            data="https://cartocdn.com{z}/{x}/{y}@2x.png",
+            min_zoom=0,
+            max_zoom=19,
+            tile_size=256,
+        ),
+        pdk.Layer(
+            "GreatCircleLayer",
+            data=segments,
+            get_source_position="start",
+            get_target_position="end",
+            get_source_color="color",
+            get_target_color="color",
+            get_width=4,
+            pickable=True,
+        ),
+        pdk.Layer(
+            "ScatterplotLayer",
+            data=latest_df,
+            get_position=["lon", "lat"],
+            get_fill_color=[239, 68, 68, 255],
+            get_line_color=[255, 255, 255, 255],
+            line_width_min_pixels=2,
+            stroked=True,
+            radius_min_pixels=8,
+            pickable=True,
+        ),
     ]
-    components.html("\n".join(html_parts), height=570)
+
+    if cable_geojson:
+        layers.append(
+            pdk.Layer(
+                "GeoJsonLayer",
+                data=cable_geojson,
+                stroked=True,
+                filled=False,
+                get_line_color=[168, 85, 247, 230],
+                get_line_width=3,
+                line_width_min_pixels=3,
+            )
+        )
+
+    view = pdk.View(type="_GlobeView", controller=True, width="100%", height=550)
+    view_state = pdk.ViewState(
+        latitude=float(latest["latitude"]),
+        longitude=float(latest["longitude"]),
+        zoom=1.8,
+        min_zoom=0.5,
+        max_zoom=15,
+    )
+
+    deck = pdk.Deck(
+        views=[view],
+        initial_view_state=view_state,
+        layers=layers,
+        map_provider=None,
+        parameters={"cull": True},
+        tooltip={
+            "html": "<b>CS Clipper</b><br/><b>Time:</b> {time}<br/><b>Mode:</b> {mode}<br/><b>Zone:</b> {zone}<br/><b>Distance:</b> {km}",
+            "style": {"backgroundColor": "#0f172a", "color": "#f8fafc", "fontSize": "12px"}
+        }
+    )
+
+    st.pydeck_chart(deck, use_container_width=True)
+    st.caption("🌐 **3D WGS84 Globe Controls:** Drag to rotate • Scroll/Pinch to zoom • Hover/Tap any track line for segment details | Cyan = Transit • Amber = Cable Ops • Red = Latest Fix")
