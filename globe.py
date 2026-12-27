@@ -29,17 +29,10 @@ def render_cesium_globe(df, cable_geojson=None, cesium_ion_token=""):
         "time": latest["timestamp"].strftime("%Y-%m-%d %H:%M UTC"),
         "mode": latest["op_mode"],
         "zone": f"{latest['country_area']} ({latest['legal_zone']})",
-        "km": "Latest Position"
+        "km": f"WGS84: {latest['latitude']:.4f}°, {latest['longitude']:.4f}°"
     }]
 
     layers = [
-        pdk.Layer(
-            "TileLayer",
-            data="https://cartocdn.com{z}/{x}/{y}@2x.png",
-            min_zoom=0,
-            max_zoom=19,
-            tile_size=256,
-        ),
         pdk.Layer(
             "GreatCircleLayer",
             data=segments,
@@ -76,26 +69,28 @@ def render_cesium_globe(df, cable_geojson=None, cesium_ion_token=""):
             )
         )
 
-    view = pdk.View(type="_GlobeView", controller=True, width="100%", height=550)
+    center_lat = float(df["latitude"].mean())
+    center_lon = float(df["longitude"].mean())
+    if center_lon < 0:
+        center_lon = float(latest["longitude"])
+
     view_state = pdk.ViewState(
-        latitude=float(latest["latitude"]),
-        longitude=float(latest["longitude"]),
-        zoom=1.8,
-        min_zoom=0.5,
-        max_zoom=15,
+        latitude=center_lat,
+        longitude=center_lon,
+        zoom=2.2,
+        pitch=0,
+        bearing=0,
     )
 
     deck = pdk.Deck(
-        views=[view],
+        map_style="dark",
         initial_view_state=view_state,
         layers=layers,
-        map_provider=None,
-        parameters={"cull": True},
         tooltip={
-            "html": "<b>CS Clipper</b><br/><b>Time:</b> {time}<br/><b>Mode:</b> {mode}<br/><b>Zone:</b> {zone}<br/><b>Distance:</b> {km}",
+            "html": "<b>CS Clipper</b><br/><b>Time:</b> {time}<br/><b>Mode:</b> {mode}<br/><b>Zone:</b> {zone}<br/><b>Info:</b> {km}",
             "style": {"backgroundColor": "#0f172a", "color": "#f8fafc", "fontSize": "12px"}
         }
     )
 
     st.pydeck_chart(deck, use_container_width=True)
-    st.caption("🌐 **3D WGS84 Globe Controls:** Drag to rotate • Scroll/Pinch to zoom • Hover/Tap any track line for segment details | Cyan = Transit • Amber = Cable Ops • Red = Latest Fix")
+    st.caption("🗺️ **2D WGS84 Map Controls:** Drag to pan • Scroll/Pinch to zoom • Hover/Tap any track line for segment details | Cyan = Transit • Amber = Cable Ops • Red = Latest Fix")
