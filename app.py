@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 import pandas as pd
 import pyproj
 import streamlit as st
-import streamlit.components.v1 as components
+from globe import render_cesium_globe
 
 st.set_page_config(
     page_title="CS Clipper | 3D WGS84 AIS & Cable Operations Tracker",
@@ -127,148 +127,72 @@ def process_telemetry(df):
     df["legal_zone"] = [z[2] for z in zones]
     return df
 
-def render_cesium_globe(df, cable_geojson=None, cesium_ion_token=""):
-    coords_payload = []
-    for _, row in df.iterrows():
-        color = "#00f2fe"
-        if row["op_mode"] == "Cable Laying / Repair":
-            color = "#ff9f1c"
-        elif row["op_mode"] == "Port Stay / Station Keeping":
-            color = "#2ec4b6"
-        coords_payload.append({
-            "lat": row["latitude"],
-            "lon": row["longitude"],
-            "time": row["timestamp"].strftime("%Y-%m-%d %H:%M UTC"),
-            "mode": row["op_mode"],
-            "zone": f"{row['country_area']} - {row['legal_zone']}",
-            "km": round(row["segment_km"], 2),
-            "color": color
-        })
-
-    cable_json_str = json.dumps(cable_geojson) if cable_geojson else "null"
-    cesium_js = "https://cesium.com"
-    cesium_css = "https://cesium.com"
-    tile_url = "https://cartocdn.com{z}/{x}/{y}.png"
-
-    html_parts = [
-        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">',
-        '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-        f'<script src="{cesium_js}"></script>',
-        f'<link href="{cesium_css}" rel="stylesheet">',
-        '<style>',
-        'html, body, #cesiumContainer { width: 100%; height: 560px; margin: 0; padding: 0; overflow: hidden; background: #0b0f19; font-family: sans-serif; }',
-        '#scaleBar { position: absolute; bottom: 28px; right: 12px; z-index: 999; background: rgba(15, 23, 42, 0.85); color: #e2e8f0; padding: 6px 12px; border-radius: 6px; border: 1px solid #334155; font-size: 12px; pointer-events: none; }',
-        '#legendBox { position: absolute; top: 12px; left: 12px; z-index: 999; background: rgba(15, 23, 42, 0.85); color: #f8fafc; padding: 8px 12px; border-radius: 8px; border: 1px solid #334155; font-size: 11px; line-height: 1.5; }',
-        '.dot { height: 9px; width: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; }',
-        '</style></head><body>',
-        '<div id="cesiumContainer"></div>',
-        '<div id="legendBox"><b>CS Clipper (WGS84 3D Ellipsoid)</b><br>',
-        '<span class="dot" style="background:#00f2fe;"></span>Transit<br>',
-        '<span class="dot" style="background:#ff9f1c;"></span>Cable Laying / Repair<br>',
-        '<span class="dot" style="background:#2ec4b6;"></span>Port Stay<br>',
-        '<span class="dot" style="background:#ef4444;"></span>Latest Position<br>',
-        '<span class="dot" style="background:#a855f7;"></span>Cable Route (GeoJSON)</div>',
-        '<div id="scaleBar">WGS84 Scale: Calculating...</div>',
-        '<script>',
-        f'const ionToken = "{cesium_ion_token}";',
-        'if (ionToken) { Cesium.Ion.defaultAccessToken = ionToken; }',
-        'const viewer = new Cesium.Viewer("cesiumContainer", { baseLayerPicker: true, geocoder: false, homeButton: true, sceneModePicker: true, navigationHelpButton: false, animation: false, timeline: false });',
-        'if (!ionToken) {',
-        '  viewer.imageryLayers.removeAll();',
-        f'  viewer.imageryLayers.addImageryProvider(new Cesium.UrlTemplateImageryProvider({{ url: "{tile_url}", credit: "CartoDB / OpenStreetMap" }}));',
-        '}',
-        f'const trackData = {json.dumps(coords_payload)};',
-        f'const cableGeoJson = {cable_json_str};',
-        'for (let i = 0; i < trackData.length - 1; i++) {',
-        '  const p1 = trackData[i]; const p2 = trackData[i + 1];',
-        '  viewer.entities.add({',
-        '    name: "CS Clipper Track",',
-        '    polyline: { positions: Cesium.Cartesian3.fromDegreesArray([p1.lon, p1.lat, p2.lon, p2.lat]), width: 3.5, material: Cesium.Color.fromCssColorString(p2.color), arcType: Cesium.ArcType.GEODESIC },',
-'    description: "Time: " + p2.time + " | Mode: " + p2.mode + " | Zone: " + p2.zone + " | Distance: " + p2.km + " km"',
-'  });',
-'}',
-'if (trackData.length > 0) {',
-'  const latest = trackData[trackData.length - 1];',
-'  viewer.entities.add({',
-'    position: Cesium.Cartesian3.fromDegrees(latest.lon, latest.lat),',
-'    point: { pixelSize: 12, color: Cesium.Color.RED, outlineColor: Cesium.Color.WHITE, outlineWidth: 2 },',
-'    label: { text: "CS CLIPPER", font: "13px sans-serif", fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 2, style: Cesium.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cesium.Cartesian2(0, -18) },',
-'    description: "Latest Fix: " + latest.time + " | WGS84: " + latest.lat.toFixed(4) + ", " + latest.lon.toFixed(4) + " | Zone: " + latest.zone',
-'  });',
-'  viewer.camera.flyTo({ destination: Cesium.Cartesian3.fromDegrees(latest.lon, latest.lat, 4500000.0) });',
-'}',
-'if (cableGeoJson) {',
-'  Cesium.GeoJsonDataSource.load(cableGeoJson, { stroke: Cesium.Color.fromCssColorString("#a855f7"), strokeWidth: 4, clampToGround: true }).then(function(ds) { viewer.dataSources.add(ds); });',
-'}',
-'function updateScaleBar() {',
-'  const w = viewer.scene.canvas.clientWidth; const h = viewer.scene.canvas.clientHeight;',
-'  const lPos = viewer.scene.globe.pick(viewer.camera.getPickRay(new Cesium.Cartesian2(w * 0.35, h * 0.5)), viewer.scene);',
-'  const rPos = viewer.scene.globe.pick(viewer.camera.getPickRay(new Cesium.Cartesian2(w * 0.65, h * 0.5)), viewer.scene);',
-'  if (lPos && rPos) {',
-'    const g = new Cesium.EllipsoidGeodesic(Cesium.Cartographic.fromCartesian(lPos), Cesium.Cartographic.fromCartesian(rPos), Cesium.Ellipsoid.WGS84);',
-'    document.getElementById("scaleBar").innerText = "WGS84 Span: " + (g.surfaceDistance / 1000.0).toFixed(1) + " km";',
-'  }',
-'}',
-'viewer.camera.changed.addEventListener(updateScaleBar);',
-'setTimeout(updateScaleBar, 1200);',
-''
-]
-components.html("\n".join(html_parts), height=570)
 st.title("🚢 CS Clipper — 3D WGS84 Cable Operations Tracker")
 st.caption("True WGS84 Ellipsoid | Distances in Kilometers (km) | Maritime Legal Zone Analytics")
+
 with st.sidebar:
-st.header("1. Data & Imagery")
-ion_token = st.text_input("Cesium Ion Token (Optional for Satellite)", type="password")
-uploaded_ais = st.file_uploader("Upload AIS CSV", type=["csv"])
-uploaded_cable = st.file_uploader("Upload Cable Route (GeoJSON)", type=["geojson", "json"])
-st.header("2. Filters")
-macro_region = st.radio("Macro Region", ["All Regions", "Southeast Asia", "Pacific Ocean"], index=0)
-date_range = st.date_input(
-"Date Range",
-value=(datetime(2022, 9, 1), datetime(2026, 12, 31)),
-min_value=datetime(2022, 9, 1),
-max_value=datetime(2026, 12, 31)
-)
-op_filter = st.multiselect(
-"Operational Status",
-["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"],
-default=["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"]
-)
+    st.header("1. Data & Imagery")
+    ion_token = st.text_input("Cesium Ion Token (Optional for Satellite)", type="password")
+    uploaded_ais = st.file_uploader("Upload AIS CSV", type=["csv"])
+    uploaded_cable = st.file_uploader("Upload Cable Route (GeoJSON)", type=["geojson", "json"])
+
+    st.header("2. Filters")
+    macro_region = st.radio("Macro Region", ["All Regions", "Southeast Asia", "Pacific Ocean"], index=0)
+    date_range = st.date_input(
+        "Date Range",
+        value=(datetime(2022, 9, 1), datetime(2026, 12, 31)),
+        min_value=datetime(2022, 9, 1),
+        max_value=datetime(2026, 12, 31)
+    )
+    op_filter = st.multiselect(
+        "Operational Status",
+        ["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"],
+        default=["Transit", "Cable Laying / Repair", "Port Stay / Station Keeping"]
+    )
+
 if uploaded_ais is not None:
-raw_df = pd.read_csv(uploaded_ais)
-raw_df["timestamp"] = pd.to_datetime(raw_df["timestamp"])
+    raw_df = pd.read_csv(uploaded_ais)
+    raw_df["timestamp"] = pd.to_datetime(raw_df["timestamp"])
 else:
-raw_df = generate_sample_ais_data()
+    raw_df = generate_sample_ais_data()
+
 cable_geojson = json.load(uploaded_cable) if uploaded_cable is not None else None
 df = process_telemetry(raw_df)
+
 if isinstance(date_range, tuple) and len(date_range) == 2:
-start_dt = pd.to_datetime(date_range[0])
-end_dt = pd.to_datetime(date_range[1]) + timedelta(days=1)
-df = df[(df["timestamp"] >= start_dt) & (df["timestamp"] <= end_dt)]
+    start_dt = pd.to_datetime(date_range[0])
+    end_dt = pd.to_datetime(date_range[1]) + timedelta(days=1)
+    df = df[(df["timestamp"] >= start_dt) & (df["timestamp"] <= end_dt)]
+
 if macro_region != "All Regions":
-df = df[df["macro_region"] == macro_region]
+    df = df[df["macro_region"] == macro_region]
+
 df = df[df["op_mode"].isin(op_filter)]
+
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("Total Distance (WGS84)", f"{df['segment_km'].sum():,.1f} km")
 c2.metric("Cable Ops Distance", f"{df[df['op_mode'] == 'Cable Laying / Repair']['segment_km'].sum():,.1f} km")
 c3.metric("Cable Ops Hours", f"{df[df['op_mode'] == 'Cable Laying / Repair']['segment_hours'].sum():,.0f} hrs")
 c4.metric("Transit Distance", f"{df[df['op_mode'] == 'Transit']['segment_km'].sum():,.1f} km")
+
 if not df.empty:
-render_cesium_globe(df, cable_geojson=cable_geojson, cesium_ion_token=ion_token)
+    render_cesium_globe(df, cable_geojson=cable_geojson, cesium_ion_token=ion_token)
 else:
-st.warning("No telemetry points match the selected filters.")
+    st.warning("No telemetry points match the selected filters.")
+
 st.subheader("📊 Maritime Legal Zone Breakdown")
 if not df.empty:
-col_left, col_right = st.columns(2)
-with col_left:
-legal_summary = (
-df.groupby(["legal_zone", "country_area"], as_index=False)
-.agg(Distance_km=("segment_km", "sum"), Duration_hrs=("segment_hours", "sum"))
-.sort_values("Distance_km", ascending=False)
-)
-legal_summary["Distance_km"] = legal_summary["Distance_km"].round(1)
-legal_summary["Duration_hrs"] = legal_summary["Duration_hrs"].round(1)
-st.dataframe(legal_summary, use_container_width=True, hide_index=True)
-with col_right:
-zone_totals = df.groupby("legal_zone")["segment_km"].sum().reset_index()
-st.bar_chart(zone_totals.set_index("legal_zone")["segment_km"], horizontal=True)
+    col_left, col_right = st.columns(2)
+    with col_left:
+        legal_summary = (
+            df.groupby(["legal_zone", "country_area"], as_index=False)
+            .agg(Distance_km=("segment_km", "sum"), Duration_hrs=("segment_hours", "sum"))
+            .sort_values("Distance_km", ascending=False)
+        )
+        legal_summary["Distance_km"] = legal_summary["Distance_km"].round(1)
+        legal_summary["Duration_hrs"] = legal_summary["Duration_hrs"].round(1)
+        st.dataframe(legal_summary, use_container_width=True, hide_index=True)
+
+    with col_right:
+        zone_totals = df.groupby("legal_zone")["segment_km"].sum().reset_index()
+        st.bar_chart(zone_totals.set_index("legal_zone")["segment_km"], horizontal=True)
