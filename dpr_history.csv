@@ -1,2 +1,2 @@
 timestamp,operation_detail,latitude,longitude,kp_km,cable_total_km,cable_laid_24h_km,cable_laid_todate_km,cable_remaining_km,fuel_remaining_m3
-2026-12-28 12:00:00,[Anticipated or Known],33.9325,130.8275,245.082,0.05,0.0,28.104,2.448,2.448
+2026-12-28 12:00:00,[Anticipated or Known],33.9325,130.8275,245.082,0.0,30.824,0.0,28.104,28.104
