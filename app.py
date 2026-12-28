@@ -5,7 +5,7 @@ import streamlit as st
 from geo import calculate_cable_length_km, calculate_wgs84_km, classify_maritime_zone
 from globe import render_cesium_globe
 from kml_parser import parse_cable_file
-from storage import CABLE_COLORS, load_saved_cables, load_telemetry_log, sync_cables_to_github
+from storage import CABLE_COLORS, load_dpr_history, load_saved_cables, load_telemetry_log, sync_cables_to_github
 from ui_inputs import render_input_forms
 
 st.set_page_config(
@@ -18,7 +18,6 @@ st.set_page_config(
 @st.cache_data(show_spinner=False)
 def process_telemetry(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
-    # Normalize timestamps to UTC-naive so date_input filtering never fails on tz mismatch
     df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True).dt.tz_localize(None)
     df = df.sort_values("timestamp").drop_duplicates(subset=["timestamp"]).reset_index(drop=True)
 
@@ -128,16 +127,26 @@ if not df.empty:
         df = df[df["macro_region"] == macro_region]
     df = df[df["op_mode"].isin(op_filter)]
 
+dpr_hist_df = load_dpr_history()
+if "latest_dpr_kpis" not in st.session_state and not dpr_hist_df.empty:
+    st.session_state["latest_dpr_kpis"] = dpr_hist_df.iloc[-1].to_dict()
+
 if "latest_dpr_kpis" in st.session_state:
     dk = st.session_state["latest_dpr_kpis"]
     st.subheader(f"📑 Latest DPR Summary: {dk['operation_detail']}")
-    pct_complete = (dk["cable_laid_todate_km"] / dk["cable_total_km"] * 100) if dk.get("cable_total_km", 0) > 0 else 0.0
+    total_km = float(dk.get("cable_total_km", 0) or 0)
+    laid_24h = float(dk.get("cable_laid_24h_km", 0) or 0)
+    laid_td = float(dk.get("cable_laid_todate_km", 0) or 0)
+    rem_km = float(dk.get("cable_remaining_km", 0) or 0)
+    fuel_m3 = float(dk.get("fuel_remaining_m3", 0) or 0)
+    pct_complete = (laid_td / total_km * 100) if total_km > 0 else 0.0
+
     k1, k2, k3, k4, k5 = st.columns(5)
-    k1.metric("Total Scope to Lay", f"{dk['cable_total_km']:.3f} km")
-    k2.metric("Laid Last 24h / To Date", f"{dk['cable_laid_24h_km']:.3f} / {dk['cable_laid_todate_km']:.3f} km")
-    k3.metric("Remaining Cable", f"{dk['cable_remaining_km']:.3f} km", f"{pct_complete:.1f}% laid")
-    k4.metric("Est. Days Remaining", f"{(dk['cable_remaining_km'] / dk['cable_laid_24h_km']):.1f} d" if dk.get("cable_laid_24h_km", 0) > 0 else "N/A")
-    k5.metric("Fuel Remaining (ROB)", f"{dk['fuel_remaining_m3']:,.1f} m³")
+    k1.metric("Total Scope to Lay", f"{total_km:.3f} km")
+    k2.metric("Laid Last 24h / To Date", f"{laid_24h:.3f} / {laid_td:.3f} km")
+    k3.metric("Remaining Cable", f"{rem_km:.3f} km", f"{pct_complete:.1f}% laid")
+    k4.metric("Est. Days Remaining", f"{(rem_km / laid_24h):.1f} d" if laid_24h > 0 else "N/A")
+    k5.metric("Fuel Remaining (ROB)", f"{fuel_m3:,.1f} m³")
 
 active_cables = [c for c in cables_lib if c.get("visible", True)]
 if not df.empty:
@@ -161,6 +170,10 @@ if not df.empty:
 
 if not df.empty or active_cables:
     render_cesium_globe(df, active_cables=active_cables)
+
+if not dpr_hist_df.empty:
+    st.subheader("🗂️ Historical Daily Progress Reports (Saved in GitHub)")
+    st.dataframe(dpr_hist_df.sort_values("timestamp", ascending=False), use_container_width=True, hide_index=True)
 
 if active_cables:
     st.subheader("🔌 Active Submarine Cable Routes (WGS84 Length)")
