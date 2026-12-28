@@ -25,6 +25,7 @@ def render_input_forms() -> None:
             else:
                 parsed_reports.sort(key=lambda r: r["timestamp"])
                 st.session_state["latest_dpr_kpis"] = parsed_reports[-1]
+                st.session_state["last_extracted_preview"] = parsed_reports
 
                 csv_lines = []
                 for p in parsed_reports:
@@ -46,6 +47,10 @@ def render_input_forms() -> None:
                     st.rerun()
                 except Exception as exc:
                     st.error(f"❌ GitHub persistence failed: {exc}")
+
+        if "last_extracted_preview" in st.session_state:
+            st.caption("🔍 **Last Extracted PDF Values:**")
+            st.dataframe(pd.DataFrame(st.session_state["last_extracted_preview"]), use_container_width=True, hide_index=True)
 
     with col_man.expander("➕ Log Manual Position / Port Call", expanded=False):
         with st.form("manual_entry_form", clear_on_submit=True):
