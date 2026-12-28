@@ -13,6 +13,10 @@ def render_input_forms() -> None:
     col_pdf, col_man = st.columns(2)
 
     with col_pdf.expander("📄 Upload Daily Report PDF(s) (Auto-Extract)", expanded=True):
+        if "dpr_upload_banner" in st.session_state:
+            level, text = st.session_state.pop("dpr_upload_banner")
+            getattr(st, level)(text)
+
         pdf_files = st.file_uploader("Drop 1 or more CS Clipper DPR PDFs", type=["pdf"], accept_multiple_files=True)
         if pdf_files and st.button("⚡ Extract & Save DPR Data"):
             parsed_reports = [res for pf in pdf_files if (res := parse_dpr_pdf(pf)) is not None]
@@ -36,9 +40,10 @@ def render_input_forms() -> None:
                     ok_ais, msg_ais = push_rows_to_github(csv_lines, f"Batch upload {len(csv_lines)} DPR waypoint(s)")
                     ok_dpr, msg_dpr, _ = save_and_verify_dpr_records(parsed_reports)
                     if ok_ais and ok_dpr:
-                        st.success(f"✅ {msg_ais} | {msg_dpr}")
+                        st.session_state["dpr_upload_banner"] = ("success", f"✅ {msg_ais} | {msg_dpr}")
                     else:
-                        st.warning(f"⚠️ AIS Log: {msg_ais} | DPR History: {msg_dpr}")
+                        st.session_state["dpr_upload_banner"] = ("warning", f"⚠️ AIS Log: {msg_ais} | DPR History: {msg_dpr}")
+                    st.rerun()
                 except Exception as exc:
                     st.error(f"❌ GitHub persistence failed: {exc}")
 
