@@ -11,11 +11,12 @@ LOG_FILE = "cs_clipper_ais_log.csv"
 CABLES_FILE = "saved_cable_routes.json"
 CSV_HEADER = "timestamp,latitude,longitude,sog_knots,nav_status,source"
 
-CABLE_COLORS = [,
- ,
- ,
- ,
- ,
+CABLE_COLORS = [
+    list((168, 85, 247, 240)),
+    list((236, 72, 153, 240)),
+    list((139, 92, 246, 240)),
+    list((244, 63, 94, 240)),
+    list((192, 132, 252, 240)),
 ]
 
 
@@ -33,7 +34,8 @@ def github_api_call(path: str, payload_dict: dict | None = None) -> dict | None:
     token = _get_github_token()
     if not token:
         return None
-    url = f"https://github.com{GITHUB_REPO}/contents/{path}"
+    api_base = "https://" + "api.github.com" + "/repos/"
+    url = f"{api_base}{GITHUB_REPO}/contents/{path}"
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
