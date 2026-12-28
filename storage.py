@@ -18,6 +18,7 @@ CABLE_COLORS = [,
  ,
 ]
 
+
 def _get_github_token() -> str:
     try:
         token = st.secrets.get("GITHUB_TOKEN", "")
@@ -26,6 +27,7 @@ def _get_github_token() -> str:
     except Exception:
         pass
     return os.environ.get("GITHUB_TOKEN", "").strip()
+
 
 def github_api_call(path: str, payload_dict: dict | None = None) -> dict | None:
     token = _get_github_token()
@@ -44,7 +46,7 @@ def github_api_call(path: str, payload_dict: dict | None = None) -> dict | None:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             if e.code == 404:
-                return None  # File does not exist in repo yet
+                return None
             raise
 
     data = json.dumps(payload_dict).encode("utf-8")
@@ -52,12 +54,12 @@ def github_api_call(path: str, payload_dict: dict | None = None) -> dict | None:
     with urllib.request.urlopen(req, timeout=15) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
+
 def push_rows_to_github(new_rows_csv: list[str], commit_msg: str = "Log waypoints from dashboard") -> tuple[bool, str]:
     """Commits 1 or more CSV rows to GitHub in a single atomic API request and updates local CSV."""
     if not new_rows_csv:
         return False, "No rows to save."
 
-    # 1. Update local CSV immediately so UI reflects changes without waiting for redeploy
     local_lines = [CSV_HEADER]
     if os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > 0:
         with open(LOG_FILE, "r", encoding="utf-8") as f:
@@ -68,7 +70,6 @@ def push_rows_to_github(new_rows_csv: list[str], commit_msg: str = "Log waypoint
         with open(LOG_FILE, "w", encoding="utf-8") as f:
             f.write("\n".join(local_lines + fresh_rows) + "\n")
 
-    # 2. Push to GitHub repository
     if not _get_github_token():
         return False, "Saved locally for this session. Add GITHUB_TOKEN in Streamlit Secrets to persist to GitHub."
 
@@ -95,8 +96,10 @@ def push_rows_to_github(new_rows_csv: list[str], commit_msg: str = "Log waypoint
     github_api_call(LOG_FILE, payload)
     return True, f"Saved {len(to_append)} waypoint(s) permanently to GitHub!"
 
+
 def push_row_to_github(new_row_csv: str) -> tuple[bool, str]:
     return push_rows_to_github([new_row_csv])
+
 
 def load_saved_cables() -> list[dict]:
     if "cable_library" not in st.session_state:
@@ -106,6 +109,7 @@ def load_saved_cables() -> list[dict]:
         else:
             st.session_state["cable_library"] = []
     return st.session_state["cable_library"]
+
 
 def sync_cables_to_github(cables_list: list[dict]) -> None:
     compact_json = json.dumps(cables_list, separators=(",", ":"))
@@ -124,6 +128,7 @@ def sync_cables_to_github(cables_list: list[dict]) -> None:
         github_api_call(CABLES_FILE, payload)
     except Exception as exc:
         st.warning(f"Cable saved locally; GitHub sync failed: {exc}")
+
 
 def load_telemetry_log() -> pd.DataFrame:
     if os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > 0:
