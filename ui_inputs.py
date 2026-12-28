@@ -4,30 +4,46 @@ import streamlit as st
 from dpr_pdf_parser import parse_dpr_pdf
 from storage import push_row_to_github
 
-def render_input_forms():
+def _append_session_row(row: dict) -> None:
+    rows = st.session_state.setdefault("manual_rows", [])
+    if not any(r["timestamp"] == row["timestamp"] and r["source"] == row["source"] for r in rows):
+        rows.append(row)
+
+def render_input_forms() -> None:
     col_pdf, col_man = st.columns(2)
 
     with col_pdf.expander("📄 Upload Daily Report PDF(s) (Auto-Extract)", expanded=True):
         pdf_files = st.file_uploader("Drop 1 or more CS Clipper DPR PDFs", type=["pdf"], accept_multiple_files=True)
         if pdf_files and st.button("⚡ Extract & Save DPR Data"):
-            added_count = 0
-            for pf in pdf_files:
-                parsed = parse_dpr_pdf(pf)
-                if parsed:
-                    st.session_state["latest_dpr_kpis"] = parsed
-                    row_dict = {k: parsed[k] for k in ["timestamp", "latitude", "longitude", "sog_knots", "nav_status", "source"]}
-                    row_dict["timestamp"] = pd.to_datetime(row_dict["timestamp"])
-                    st.session_state.setdefault("manual_rows", []).append(row_dict)
-                    csv_line = f"{parsed['timestamp']},{parsed['latitude']:.5f},{parsed['longitude']:.5f},{parsed['sog_knots']:.1f},{parsed['nav_status']},{parsed['source'].replace(',', ';')}"
-                    try:
-                        push_row_to_github(csv_line)
-                    except Exception:
-                        pass
-                    added_count += 1
-            if added_count:
-                st.success(f"Extracted {added_count} DPR report(s) and updated map & project KPIs!")
-            else:
+            parsed_reports = [res for pf in pdf_files if (res := parse_dpr_pdf(pf)) is not None]
+            if not parsed_reports:
                 st.error("Could not extract coordinates from the uploaded PDF(s).")
+            else:
+                # Sort chronologically so the newest DPR always populates the top KPI cards
+                parsed_reports.sort(key=lambda r: r["timestamp"])
+                st.session_state["latest_dpr_kpis"] = parsed_reports[-1]
+
+                synced, failed = 0, []
+                for p in parsed_reports:
+                    row_dict = {k: p[k] for k in ("timestamp", "latitude", "longitude", "sog_knots", "nav_status", "source")}
+                    row_dict["timestamp"] = pd.to_datetime(row_dict["timestamp"])
+                    _append_session_row(row_dict)
+
+                    clean_src = p["source"].replace(",", ";")
+                    csv_line = f"{p['timestamp']},{p['latitude']:.5f},{p['longitude']:.5f},{p['sog_knots']:.1f},{p['nav_status']},{clean_src}"
+                    try:
+                        ok, msg = push_row_to_github(csv_line)
+                        if ok:
+                            synced += 1
+                        else:
+                            failed.append(msg)
+                    except Exception as exc:
+                        failed.append(str(exc))
+
+                st.cache_data.clear()
+                st.success(f"Extracted {len(parsed_reports)} DPR report(s) ({synced} synced to GitHub).")
+                if failed:
+                    st.warning(f"GitHub sync note: {failed[0]}")
 
     with col_man.expander("➕ Log Manual Position / Port Call", expanded=False):
         with st.form("manual_entry_form", clear_on_submit=True):
@@ -40,11 +56,20 @@ def render_input_forms():
             c_e, c_f = st.columns(2)
             sog_in = c_e.number_input("Speed (Knots)", min_value=0.0, max_value=25.0, value=2.5, step=0.1)
             status_in = c_f.selectbox("Activity", ["Restricted Maneuverability", "Underway using Engine", "Moored / Port Stay"])
+
             if st.form_submit_button("💾 Save Waypoint"):
                 ts_str = f"{entry_date} {entry_time.strftime('%H:%M:%S')}"
-                st.session_state.setdefault("manual_rows", []).append({"timestamp": pd.to_datetime(ts_str), "latitude": lat_in, "longitude": lon_in, "sog_knots": sog_in, "nav_status": status_in, "source": "Manual Entry"})
+                _append_session_row({
+                    "timestamp": pd.to_datetime(ts_str),
+                    "latitude": lat_in,
+                    "longitude": lon_in,
+                    "sog_knots": sog_in,
+                    "nav_status": status_in,
+                    "source": "Manual Entry",
+                })
+                st.cache_data.clear()
                 try:
                     ok, msg = push_row_to_github(f"{ts_str},{lat_in:.5f},{lon_in:.5f},{sog_in:.1f},{status_in},Manual Entry")
                     st.success(msg) if ok else st.info(msg)
-                except Exception as e:
-                    st.warning(f"Session only: {e}")
+                except Exception as exc:
+                    st.warning(f"Session only: {exc}")
