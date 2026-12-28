@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 import pandas as pd
 import streamlit as st
@@ -30,12 +31,17 @@ def _get_github_token() -> str:
     return os.environ.get("GITHUB_TOKEN", "").strip()
 
 
+def _build_api_url(path: str) -> str:
+    api_host = ".".join(("api", "github", "com"))
+    api_path = f"/repos/{GITHUB_REPO}/contents/{path.lstrip('/')}"
+    return urllib.parse.urlunparse(("https", api_host, api_path, "", "", ""))
+
+
 def github_api_call(path: str, payload_dict: dict | None = None) -> dict | None:
     token = _get_github_token()
     if not token:
         return None
-    base = "https://" + "https://github.com" + "/repos/"
-    url = base + GITHUB_REPO + "/contents/" + path
+    url = _build_api_url(path)
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
