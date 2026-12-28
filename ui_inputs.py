@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 import pandas as pd
 import streamlit as st
 from dpr_pdf_parser import parse_dpr_pdf
-from storage import push_row_to_github
+from storage import push_row_to_github, push_rows_to_github, save_and_verify_dpr_records
 
 def _append_session_row(row: dict) -> None:
     rows = st.session_state.setdefault("manual_rows", [])
@@ -19,31 +19,28 @@ def render_input_forms() -> None:
             if not parsed_reports:
                 st.error("Could not extract coordinates from the uploaded PDF(s).")
             else:
-                # Sort chronologically so the newest DPR always populates the top KPI cards
                 parsed_reports.sort(key=lambda r: r["timestamp"])
                 st.session_state["latest_dpr_kpis"] = parsed_reports[-1]
 
-                synced, failed = 0, []
+                csv_lines = []
                 for p in parsed_reports:
                     row_dict = {k: p[k] for k in ("timestamp", "latitude", "longitude", "sog_knots", "nav_status", "source")}
                     row_dict["timestamp"] = pd.to_datetime(row_dict["timestamp"])
                     _append_session_row(row_dict)
 
                     clean_src = p["source"].replace(",", ";")
-                    csv_line = f"{p['timestamp']},{p['latitude']:.5f},{p['longitude']:.5f},{p['sog_knots']:.1f},{p['nav_status']},{clean_src}"
-                    try:
-                        ok, msg = push_row_to_github(csv_line)
-                        if ok:
-                            synced += 1
-                        else:
-                            failed.append(msg)
-                    except Exception as exc:
-                        failed.append(str(exc))
+                    csv_lines.append(f"{p['timestamp']},{p['latitude']:.5f},{p['longitude']:.5f},{p['sog_knots']:.1f},{p['nav_status']},{clean_src}")
 
                 st.cache_data.clear()
-                st.success(f"Extracted {len(parsed_reports)} DPR report(s) ({synced} synced to GitHub).")
-                if failed:
-                    st.warning(f"GitHub sync note: {failed[0]}")
+                try:
+                    ok_ais, msg_ais = push_rows_to_github(csv_lines, f"Batch upload {len(csv_lines)} DPR waypoint(s)")
+                    ok_dpr, msg_dpr, _ = save_and_verify_dpr_records(parsed_reports)
+                    if ok_ais and ok_dpr:
+                        st.success(f"✅ {msg_ais} | {msg_dpr}")
+                    else:
+                        st.warning(f"⚠️ AIS Log: {msg_ais} | DPR History: {msg_dpr}")
+                except Exception as exc:
+                    st.error(f"❌ GitHub persistence failed: {exc}")
 
     with col_man.expander("➕ Log Manual Position / Port Call", expanded=False):
         with st.form("manual_entry_form", clear_on_submit=True):
